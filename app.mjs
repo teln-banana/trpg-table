@@ -1,3 +1,4 @@
+import {setupChat} from './chat-ui.mjs?v=chat1';
 import {VITALS,ABILITIES,portraitVitals,writableStat,statValue,statLabel,patchedSheet,createKeeperKeys,signEdit,verifyEdit,validPublicKey} from './player-stats.mjs?v=vitals1';
 import {rollFormula,level,damageBonus,damageBonusToggle} from './dice.mjs?v=weapondb1';
 import {derivedStats,applyDerived} from './sheet-stats.mjs?v=rollchain1';
@@ -23,6 +24,9 @@ const presence=new Presence(peers,{
  probe:id=>send('presence-check',{to:id}),
  removed:()=>renderMembers()
 });
+const chat=setupChat({$,el,button,send,toast,user:()=>({
+ id:self,name:sheet.name.trim()||'探索者',kp:role==='keeper',active:!!room&&!suspended
+})});
 const roomSync=new RoomSync({
  onMessage:receive,
  onStatus(status,info){
@@ -30,7 +34,7 @@ const roomSync=new RoomSync({
   c.lastChild.textContent=' '+status+(ready.length?'（'+ready.join(' / ')+'）':'');c.classList.toggle('online',status==='共有中');
   const detail=info.map(describe).join(' ／ ')+(ready.length?'':' ／ 別端末との通信はまだできません。');c.title=detail;c.setAttribute('aria-label',status+'。'+detail);
  },
- onReady(){send('request',{});publishSheet(true);publishNPCs(true);}
+ onReady(){send('request',{});publishSheet(true);publishNPCs(true);chat.history()}
 });
 function vars(s=sheet){const v={...s.stats,HP:s.hp,SAN:s.san,MP:s.mp,DB:damageBonus(s.edition,s.stats.STR,s.stats.SIZ),IDE:s.edition==='6'?s.stats.INT*5:s.stats.INT};for(const sk of s.skills)if(!Object.hasOwn(v,sk.name))v[sk.name]=effectiveSkillValue(sk);return v}
 function presetsFor(s){const list=[{name:'目星',formula:'1D100<=目星'},{name:'聞き耳',formula:'1D100<=聞き耳'},{name:'図書館',formula:'1D100<=図書館'},{name:'SANチェック',formula:'1D100<=SAN'},{name:'幸運',formula:'1D100<=LUCK'}];if(s.edition==='6')list.push({name:'キック',formula:'1D100<=キック',success:'1D6+DB'},{name:'こぶし',formula:'1D100<=こぶし',success:'1D3+DB'});else list.push({name:'格闘',formula:'1D100<=近接戦闘',success:'1D3+DB'});return [...list.map((p,i)=>({...p,id:'base-'+i})),...(s.custom??[])]}
@@ -206,6 +210,7 @@ $('portrait-file').onchange=async e=>{
 function toast(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>$('toast').hidden=true,3800)}
 function number(value,min,max,onChange,label){const x=el('input');x.type='number';x.min=min;x.max=max;x.value=value;x.setAttribute('aria-label',label);x.onchange=()=>{x.value=clamp(x.value,min,max);onChange(Number(x.value))};return x}
 function renderSheet(){
+ chat.identity();
  const a=actor(),s=a.s,editable=a.editable;renderPortraitEditor();
  $('edit-player-stats').hidden=!canEditPlayer(a.id);
  $('auto-stats').hidden=!editable;$('auto-complete').checked=!!s.autoComplete;$('init-vitals').hidden=!editable||!s.autoComplete;
@@ -354,7 +359,7 @@ function changeEdition(edition){
  if(to6){ensure('キック',25);ensure('こぶし',50)}else ensure('近接戦闘',25);
  if(s.autoComplete)applyDerived(s,{previous});persistActor(a);renderSheet();toast('版を切り替えました。能力値・技能を確認してください。')
 }
-$('character-name').addEventListener('input',e=>{const a=actor();if(!a.editable)return;a.s.name=txt(e.target.value,40);persistActor(a);renderMembers();$('roll-actor').textContent='ロール対象：'+a.s.name});
+$('character-name').addEventListener('input',e=>{const a=actor();if(!a.editable)return;a.s.name=txt(e.target.value,40);chat.identity();persistActor(a);renderMembers();$('roll-actor').textContent='ロール対象：'+a.s.name});
 $('auto-complete').onchange=e=>{const a=actor();if(!a.editable)return;a.s.autoComplete=e.target.checked;persistActor(a);renderSheet()};
 $('init-vitals').onclick=()=>{const a=actor();if(!a.editable||!a.s.autoComplete)return;if(!confirm('HP・MPを最大値、SANを初期値に戻しますか？'))return;applyDerived(a.s,{initial:true});persistActor(a);renderSheet()};
 $('edition').onchange=e=>changeEdition(e.target.value);$('sheet-select').onchange=e=>selectActor(e.target.value);
@@ -718,6 +723,11 @@ function receive(m){
  const known=peers.has(m.from);
  const peer=presence.receive(m);if(!peer)return;
  peer.role=m.role==='keeper'?'keeper':m.role==='player'?'player':peer.role??'player';
+ if(m.type==='chat'||m.type==='chat-react'||m.type==='chat-history'){
+  chat.receive(m);
+  if(!known){renderMembers();send('request',{to:m.from})}
+  return
+ }
  if(m.type==='pulse'||m.type==='presence-check'){
   if(m.type==='presence-check'&&m.to===self)send('pulse',{});
   if(!known){renderMembers();send('request',{to:m.from})}
@@ -757,6 +767,7 @@ function receive(m){
    if((peer.npcPortraits.get(m.npcId)?.rev??-1)>m.rev)return;peer.npcPortraits.set(m.npcId,{rev:m.rev,portrait:data});const n=peer.npcs?.get(m.npcId);if(n&&n.portraitRev===m.rev){n.portrait=data;if(view==='ally:'+m.from+':'+m.npcId)renderPortraitEditor()}
   }
  }else if(m.type==='request'&&(!m.to||m.to===self)){
+  chat.history(m.from);
   publishSheet(true);publishNPCs(true);send('snapshot',{to:m.from,scene:role==='keeper'?sceneState:null,logs:shareableLogs(logs.filter(e=>!pendingReveal.has(e.id))),pending:shareableLogs(logs.filter(e=>pendingReveal.has(e.id)).reverse())});
  }else if(m.type==='snapshot'&&m.to===self){
   if(peer.role==='keeper'&&validScene(m.scene)&&m.scene.ts>sceneState.ts)setScene(m.scene,false);if(Array.isArray(m.logs))m.logs.filter(e=>!e?.private).slice(0,60).forEach(e=>addRoll(e,false));if(Array.isArray(m.pending))m.pending.filter(e=>!e?.private).slice(0,60).forEach(e=>addRoll(e,true));
@@ -800,13 +811,13 @@ async function enter(secret,newRole='player',kp='',savedKeys=null){
  keeperKeys=newRole==='keeper'?(savedKeys||await createKeeperKeys()):null;
  keeperPublic=keeperKeys?.publicKey||kp;
  role=newRole==='keeper'?'keeper':'player';$('secret-roll').checked=false;room=secret;storeRoomRole();
- presence.reset();view='self';logs=[];clearTable();sceneState={url:'',name:'',ts:0};
+ chat.reset();presence.reset();view='self';logs=[];clearTable();sceneState={url:'',name:'',ts:0};
  history.replaceState(null,'',roomURL());uiRoom();await startSharing();
 }
 function leave(){
  stopSharing();room='';keeperKeys=null;keeperPublic='';suspended=false;
  try{sessionStorage.removeItem('table-room-role')}catch{}
- presence.reset();view='self';logs=[];clearTable();sceneState={url:'',name:'',ts:0};
+ chat.reset();presence.reset();view='self';logs=[];clearTable();sceneState={url:'',name:'',ts:0};
  history.replaceState(null,'',location.pathname+location.search);uiRoom();toast('ルームから退出しました')
 }
 // Do not leave on visibilitychange: switching apps or tabs is not an exit.

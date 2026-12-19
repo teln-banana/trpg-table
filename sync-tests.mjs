@@ -110,3 +110,62 @@ test('probe before removing a peer, surviving link cancels removal, silent fallb
  t+=2500;p.tick();assert.deepEqual(removed,['a','b']);
  message('pulse','b');assert.equal(peers.size,1);p.reset();assert.equal(peers.size,0);
 });
+
+import {ChatStore,CHAT_LIMIT,EMOJI} from './chat.mjs';
+const chatMessage=(i=1)=>({id:'m'+i,from:'alice',name:'探索者',at:i,text:'足音がする…\n<扉>'});
+test('chat deduplicates live and history deliveries and retains only the latest messages',()=>{
+ const store=new ChatStore();
+ for(let i=75;i>0;i--)store.add(chatMessage(i));
+ assert.equal(store.items.length,CHAT_LIMIT);
+ assert.equal(store.items[0].id,'m16');
+ assert.equal(store.add(chatMessage(75)),false);
+ assert.equal(store.merge([...store.batches()][0]),false);
+ assert.equal(store.items.at(-1).text,'足音がする…\n<扉>');
+ assert.equal(store.add({...chatMessage(76),text:' '.repeat(3)}),false);
+ assert.equal(store.add({...chatMessage(76),text:'x'.repeat(501)}),false);
+ assert.equal(store.add({...chatMessage(76),at:Infinity}),false);
+ store.clear();assert.deepEqual([...store.batches()],[]);assert.equal(store.byId.size,0)
+});
+test('reactions can arrive before chat, combine per person and stay removed across stale snapshots',()=>{
+ const a=new ChatStore(),b=new ChatStore();a.add(chatMessage());
+ const first=a.toggle('m1','bob','B','👍');b.react('m1',first);b.add(chatMessage());
+ assert.deepEqual(b.byId.get('m1').votes.get('bob').icons,['👍']);
+ b.toggle('m1','alice','A','👍');a.toggle('m1','bob','B','👏');
+ const stale=structuredClone([...a.batches()][0]);
+ const remove=a.toggle('m1','bob','B','👍');b.react('m1',remove);
+ assert.equal(b.merge(stale),false);
+ assert.deepEqual(b.byId.get('m1').votes.get('bob').icons,['👏']);
+ assert.equal(b.byId.get('m1').votes.size,2);
+ a.toggle('m1','bob','B','👏');b.merge([...a.batches()][0]);
+ assert.deepEqual(b.byId.get('m1').votes.get('bob').icons,[]);
+ assert.equal(b.react('m1',{from:'bob',icons:['unknown'],seq:99}),false);
+ assert.equal(b.toggle('m1','alice','A','unknown'),undefined);
+ b.react('later',first);b.clear();b.add({...chatMessage(),id:'later'});
+ assert.equal(b.items[0].votes.size,0)
+});
+test('history batches bound payloads and transfer only chat data',()=>{
+ const a=new ChatStore(),b=new ChatStore();
+ for(let i=0;i<CHAT_LIMIT;i++){
+  const m={...chatMessage(i),text:'あ'.repeat(500),sheet:'must not leak',privateNotes:'secret'};
+  a.add(m);
+  for(let j=0;j<12;j++)a.react(m.id,{icons:EMOJI,from:'user'+j,name:'名前',seq:1})
+ }
+ const batches=[...a.batches()];assert.ok(batches.length>1);
+ for(const rows of batches.reverse()){
+  const raw=JSON.stringify(rows);assert.ok(raw.length<29000);
+  assert.ok(!raw.includes('secret')&&!raw.includes('sheet'));b.merge(JSON.parse(raw))
+ }
+ assert.deepEqual(a.items,b.items)
+});
+test('chat and emoji are exchanged once via two encrypted relays without a shared browser',async()=>{
+ const net=new FakeNetwork(),a=[],b=[],x=client(net,a,[]),y=client(net,b,[]),secret=newSecret();
+ try{
+  await Promise.all([x.open(secret),y.open(secret)]);await until(()=>x.connected&&y.connected);
+  const chat={id:'chat-1',mid:'m1',from:'alice',type:'chat',text:'目星を振ります',at:123};
+  const react={id:'react-1',mid:'m1',from:'bob',type:'chat-react',icons:['👍'],seq:1};
+  await x.send(chat);await until(()=>b.some(m=>m.id===chat.id));
+  await y.send(react);await until(()=>a.some(m=>m.id===react.id));await wait(25);
+  assert.deepEqual(b.filter(m=>m.from==='alice'),[chat]);
+  assert.deepEqual(a.filter(m=>m.from==='bob'),[react]);
+ }finally{x.close();y.close()}
+});
