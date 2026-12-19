@@ -1,19 +1,21 @@
+import {cleanRules,validSeat,blockedBy} from './table-rules.mjs?v=table2';
+import {sanityBand,shockFormula,sanityCheck} from './checks.mjs?v=table2';
 import {setupChat} from './chat-ui.mjs?v=chat1';
-import {VITALS,ABILITIES,portraitVitals,writableStat,statValue,statLabel,patchedSheet,createKeeperKeys,signEdit,verifyEdit,validPublicKey} from './player-stats.mjs?v=vitals1';
+import {VITALS,ABILITIES,portraitVitals,writableStat,statValue,statLabel,patchedSheet,createKeeperKeys,signEdit,verifyEdit,validPublicKey,signRules,verifyRules} from './player-stats.mjs?v=table2';
 import {rollFormula,level,damageBonus,damageBonusToggle} from './dice.mjs?v=weapondb1';
 import {derivedStats,applyDerived} from './sheet-stats.mjs?v=rollchain1';
 import {OCCUPATION_STATS,cleanOccupationStat,SKILL_SUGGESTIONS,initialSkillValue,skillBudget,cleanSkillPoints,recalcSkillPoints,activateSkillPoints,setSkillAllocation,mythosSkill,cleanSkillModifier,effectiveSkillValue,publicSkills} from './skill-points.mjs?v=skillpoints1';
 import {DiceRenderer} from './render-dice.mjs?v=f783d50';
 import {RoomSync,newSecret,validSecret} from './sync.mjs?v=presence1';
 import {Presence,PULSE_MS} from './presence.mjs?v=presence1';
-import {HANDOUT_STYLES,MAX_HANDOUT_BODY,MAX_PORTRAIT,cleanPortrait,cleanScene} from './handouts.mjs?v=character2';
-import {NPC_VISIBILITY_KEYS,cleanVisibility,defaultVisibility,projectNPC,projectPlayer,publicCharacterFields,cleanPublicNPC,publicNPCVars,shareableLogs,npcRollIsPrivate} from './npc.mjs?v=skillpoints1';
+import {HANDOUT_STYLES,MAX_HANDOUT_BODY,MAX_PORTRAIT,cleanPortrait,cleanScene} from './handouts.mjs?v=table2';
+import {NPC_VISIBILITY_KEYS,cleanVisibility,defaultVisibility,projectNPC,projectPlayer,publicCharacterFields,cleanPublicNPC,publicNPCVars,shareableLogs,npcRollIsPrivate} from './npc.mjs?v=table2';
 import {MAX_VARIANTS,cleanPortraitSet,editPortraitSet,sheetForSharing} from './portraits.mjs?v=portraits1';
 import {vectorSVG,createDrawingEditor} from './drawing.mjs?v=keeper1';
 const $=id=>document.getElementById(id), el=(name,cls,text)=>{const x=document.createElement(name);if(cls)x.className=cls;if(text!==undefined)x.textContent=text;return x};const clamp=(v,min,max)=>Math.min(max,Math.max(min,Number(v)||0));const txt=(x,n=80)=>typeof x==='string'?x.slice(0,n):'';const button=(text,cls,fn)=>{const b=el('button',cls,text);b.type='button';b.addEventListener('click',fn);return b};const uid=()=>crypto.randomUUID();const load=(k,fallback)=>{try{return JSON.parse(localStorage.getItem(k))??fallback}catch{return fallback}};const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
 const statNames={STR:'筋力',CON:'体力',POW:'精神力',DEX:'敏捷性',APP:'外見',SIZ:'体格',INT:'知性',EDU:'教育',LUCK:'幸運'};
-const defaults=()=>({name:'探索者',portrait:'',portraitRev:0,portraitVariants:[],portraitSelected:'',autoComplete:false,skillPointMode:false,occupationStat:'EDU',edition:'7',stats:{STR:50,CON:60,POW:65,DEX:70,APP:55,SIZ:65,INT:75,EDU:70,LUCK:60},hp:12,hpMax:12,san:65,sanMax:99,mp:13,mpMax:13,skills:[{name:'目星',value:75},{name:'聞き耳',value:60},{name:'図書館',value:70},{name:'心理学',value:50},{name:'回避',value:35},{name:'近接戦闘',value:25},{name:'説得',value:45},{name:'鍵開け',value:30},{name:'応急手当',value:30},{name:'オカルト',value:55}],custom:[]});
-function cleanSheet(v,local=true){const base=defaults();if(!v||typeof v!=='object')return base;const o={...base,name:txt(v.name,40)||'探索者',edition:v.edition==='6'?'6':'7',autoComplete:local&&v.autoComplete===true,skillPointMode:local&&v.skillPointMode===true,occupationStat:cleanOccupationStat(v.occupationStat),portrait:cleanPortrait(v.portrait),portraitRev:Number.isSafeInteger(v.portraitRev)&&v.portraitRev>=0?v.portraitRev:0,stats:{},skills:[],custom:[]};for(const k of Object.keys(statNames))o.stats[k]=clamp(v.stats?.[k]??base.stats[k],0,999);for(const k of ['hp','hpMax','san','sanMax','mp','mpMax'])o[k]=clamp(v[k]??base[k],0,999);o.skills=(Array.isArray(v.skills)?v.skills:base.skills).slice(0,100).filter(x=>x&&typeof x.name==='string').map(x=>({name:txt(x.name,40),value:clamp(x.value,0,100),...(local?{...cleanSkillPoints(x),modifier:cleanSkillModifier(x.modifier)}:{})}));o.custom=(Array.isArray(v.custom)?v.custom:[]).slice(0,50).filter(x=>x&&x.name&&x.formula).map(x=>({id:txt(x.id,70)||uid(),name:txt(x.name,50),formula:txt(x.formula,180),success:txt(x.success,180),failure:txt(x.failure,180)}));if(local){Object.assign(o,cleanPortraitSet(v));recalcSkillPoints(o);if(o.autoComplete)applyDerived(o)}else{delete o.portraitVariants;delete o.portraitSelected}return o}
+const defaults=()=>({name:'探索者',portrait:'',portraitRev:0,portraitVariants:[],portraitSelected:'',autoComplete:false,skillPointMode:false,occupationStat:'EDU',edition:'7',stats:{STR:50,CON:60,POW:65,DEX:70,APP:55,SIZ:65,INT:75,EDU:70,LUCK:60},hp:12,hpMax:12,san:65,sanStart:65,sanMax:99,mp:13,mpMax:13,skills:[{name:'目星',value:75},{name:'聞き耳',value:60},{name:'図書館',value:70},{name:'心理学',value:50},{name:'回避',value:35},{name:'近接戦闘',value:25},{name:'説得',value:45},{name:'鍵開け',value:30},{name:'応急手当',value:30},{name:'オカルト',value:55}],custom:[]});
+function cleanSheet(v,local=true){const base=defaults();if(!v||typeof v!=='object')return base;const o={...base,name:txt(v.name,40)||'探索者',edition:v.edition==='6'?'6':'7',autoComplete:local&&v.autoComplete===true,skillPointMode:local&&v.skillPointMode===true,occupationStat:cleanOccupationStat(v.occupationStat),portrait:cleanPortrait(v.portrait),portraitRev:Number.isSafeInteger(v.portraitRev)&&v.portraitRev>=0?v.portraitRev:0,stats:{},skills:[],custom:[]};for(const k of Object.keys(statNames))o.stats[k]=clamp(v.stats?.[k]??base.stats[k],0,999);for(const k of ['hp','hpMax','san','sanMax','mp','mpMax'])o[k]=clamp(v[k]??base[k],0,999);o.skills=(Array.isArray(v.skills)?v.skills:base.skills).slice(0,100).filter(x=>x&&typeof x.name==='string').map(x=>({name:txt(x.name,40),value:clamp(x.value,0,100),...(local?{...cleanSkillPoints(x),modifier:cleanSkillModifier(x.modifier)}:{})}));o.custom=(Array.isArray(v.custom)?v.custom:[]).slice(0,50).filter(x=>x&&x.name&&x.formula).map(x=>({id:txt(x.id,70)||uid(),name:txt(x.name,50),formula:txt(x.formula,180),success:txt(x.success,180),failure:txt(x.failure,180)}));if(local){Object.assign(o,cleanPortraitSet(v));recalcSkillPoints(o);if(o.autoComplete)applyDerived(o)}else{delete o.portraitVariants;delete o.portraitSelected}o.sanStart=Number.isInteger(v.sanStart)?clamp(v.sanStart,0,999):o.san;return o}
 let sheet=cleanSheet(load('table-sheet-v1',defaults())),self=uid(),room='',peers=new Map(),view='self',logs=[],sceneState={url:'',name:'',ts:0},zoom=1,latest=null,rollTimer=null,queue=[],animating=false,dialogHandler=null,sheetSendTimer=null,heartbeat=null;let role=load('table-role-offline','player')==='keeper'?'keeper':'player';
 let npcs=(Array.isArray(load('table-npcs-v1',[]))?load('table-npcs-v1',[]):[]).slice(0,24).filter(n=>n&&typeof n.id==='string'&&/^[a-zA-Z0-9_-]{1,70}$/.test(n.id)).map(n=>({id:n.id,ally:n.ally===true,visibility:cleanVisibility(n.visibility),sheet:cleanSheet(n.sheet)}));
 let npcTimer=null,npcSequence=0;
@@ -37,9 +39,14 @@ const roomSync=new RoomSync({
  onReady(){send('request',{});publishSheet(true);publishNPCs(true);chat.history()}
 });
 function vars(s=sheet){const v={...s.stats,HP:s.hp,SAN:s.san,MP:s.mp,DB:damageBonus(s.edition,s.stats.STR,s.stats.SIZ),IDE:s.edition==='6'?s.stats.INT*5:s.stats.INT};for(const sk of s.skills)if(!Object.hasOwn(v,sk.name))v[sk.name]=effectiveSkillValue(sk);return v}
-function presetsFor(s){const list=[{name:'目星',formula:'1D100<=目星'},{name:'聞き耳',formula:'1D100<=聞き耳'},{name:'図書館',formula:'1D100<=図書館'},{name:'SANチェック',formula:'1D100<=SAN'},{name:'幸運',formula:'1D100<=LUCK'}];if(s.edition==='6')list.push({name:'キック',formula:'1D100<=キック',success:'1D6+DB'},{name:'こぶし',formula:'1D100<=こぶし',success:'1D3+DB'});else list.push({name:'格闘',formula:'1D100<=近接戦闘',success:'1D3+DB'});return [...list.map((p,i)=>({...p,id:'base-'+i})),...(s.custom??[])]}
+function presetsFor(s){const list=[{name:'目星',formula:'1D100<=目星'},{name:'聞き耳',formula:'1D100<=聞き耳'},{name:'図書館',formula:'1D100<=図書館'},{name:'SANチェック',formula:'1D100<=SAN'},sanityCheck('0/1D6 SANc'),{name:'ショックロール',formula:shockFormula(s.edition)},{name:'幸運',formula:'1D100<=LUCK'}];if(s.edition==='6')list.push({name:'キック',formula:'1D100<=キック',success:'1D6+DB'},{name:'こぶし',formula:'1D100<=こぶし',success:'1D3+DB'});else list.push({name:'格闘',formula:'1D100<=近接戦闘',success:'1D3+DB'});const base=list.map((p,i)=>({...p,id:'base-'+i,base:true}));
+ const personal=s!==sheet&&role==='keeper'?(s.custom??[]).map(p=>({...p,npcOnly:true})):[];
+ const custom=room&&role==='player'?rules.presets:sheet.custom;
+ return [...custom.map(p=>({...p,shared:!!room})),...personal,...base]
+}
 function publishSheet(withPortrait=false){
  const data={...sheetForSharing(sheet),skills:publicSkills(sheet.skills)};
+ delete data.custom;publishRules(withPortrait);
  send('sheet',{sheet:data,portraitRev:sheet.portraitRev,sequence:++sheetSequence,statEdits:1});
  if(withPortrait)send('portrait',{portrait:sheet.portrait,rev:sheet.portraitRev});
 }
@@ -89,6 +96,7 @@ function persistActor(a=actor(),withPortrait=false,{requireSave=false}={}){
  if(a.npc){clearTimeout(npcTimer);npcTimer=setTimeout(()=>publishNPCs(),200);if(withPortrait)publishNPCs(true)}
  else{clearTimeout(sheetSendTimer);sheetSendTimer=setTimeout(()=>publishSheet(),250);if(withPortrait)publishSheet(true)}
  if(view===a.id){
+  renderSanity(a);
   $('db').textContent=actorVars(a).DB??'非公開';
   refreshRollDB();
  }
@@ -209,6 +217,23 @@ $('portrait-file').onchange=async e=>{
 };
 function toast(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>$('toast').hidden=true,3800)}
 function number(value,min,max,onChange,label){const x=el('input');x.type='number';x.min=min;x.max=max;x.value=value;x.setAttribute('aria-label',label);x.onchange=()=>{x.value=clamp(x.value,min,max);onChange(Number(x.value))};return x}
+function renderSanity(a){
+ const s=a.s,band=sanityBand(s);
+ $('san-band').hidden=!band;if(!band)return;
+ $('san-band').classList.toggle('reached',band.reached);
+ $('san-threshold').textContent='不定領域 '+band.threshold+' 以下';
+ $('san-distance').textContent=s.san===0?'SAN 0':band.reached?'不定領域に到達':'あと '+band.remaining+' 点';
+ $('san-controls').hidden=!a.editable;
+ $('san-start').value=s.sanStart;
+ $('san-start').title='基準SANの5分の1（端数切り上げ）を失うと到達。区切りは卓で決めてください';
+}
+function setSanStart(current){
+ const a=actor();if(!editableActor(a))return;
+ a.s.sanStart=current?a.s.san:Math.round(clamp($('san-start').value,0,999));
+ persistActor(a)
+}
+$('san-reset').onclick=()=>setSanStart(true);
+$('san-start').onchange=()=>setSanStart(false);
 function renderSheet(){
  chat.identity();
  const a=actor(),s=a.s,editable=a.editable;renderPortraitEditor();
@@ -223,6 +248,7 @@ function renderSheet(){
   if(!Object.hasOwn(s,key))group.append(el('span','hidden-stat','非公開'));
   else{const x=number(s[key],0,999,v=>{s[key]=s.autoComplete?Math.min(v,s[key+'Max']):v;persistActor(a);if(s.autoComplete)renderSheet()},label+' 現在値'),y=number(s[key+'Max'],0,999,v=>{s[key+'Max']=v;persistActor(a)},label+' 最大値');x.disabled=!editable;y.disabled=!editable||!!s.autoComplete;y.className='max';group.append(x,el('span','slash','/'),y)}$('vitals').append(wrap)
  }
+ renderSanity(a);
  $('stats').replaceChildren();for(const [key,label] of Object.entries(statNames)){
   const box=el('label','stat');box.append(el('span','',key+'（'+label+'）'));
   if(!Object.hasOwn(s.stats,key))box.append(el('span','hidden-stat','非公開'));else{const val=number(s.stats[key],0,999,v=>{const prev=s.autoComplete?derivedStats(s):null;s.stats[key]=v;if(s.autoComplete)applyDerived(s,{previous:prev});persistActor(a);if(s.autoComplete||s.skillPointMode)renderSheet()},key);val.disabled=!editable||(s.autoComplete&&s.edition==='6'&&key==='LUCK');box.append(val)}$('stats').append(box)
@@ -285,7 +311,7 @@ function renderSkills(a){
   const row=el('div',points?'skill-row point-row':'skill-row'),name=el('span','skill-name',sk.name);name.title=sk.name;
   const value=points?el('output','skill-value',String(sk.value)):number(sk.value,0,100,v=>{sk.value=v;delete sk.base;delete sk.occupation;delete sk.interest;delete sk.baseAuto;persistActor(a);if(s.autoComplete&&mythosSkill(sk.name))renderSheet();else showModifier()},sk.name+' 技能値');
   if(points)value.setAttribute('aria-label',sk.name+' 技能値');else value.disabled=!editable;
-  const actions=el('div','skill-actions'),roll=button('⬡ ロール','outline-gold',()=>{const preset=presetsFor(s).find(p=>p.formula==='1D100<='+sk.name&&(p.success||p.failure));perform(sk.name,'1D100<='+effectiveSkillValue(sk),preset??{}, {actorId:a.id,skill:true})}),edit=button('⋯','edit',()=>skillDialog(i));roll.disabled=!a.rollable;edit.disabled=!editable;actions.append(roll,edit);
+  const actions=el('div','skill-actions'),roll=button('⬡ ロール','outline-gold',()=>{const preset=presetsFor(s).find(p=>p.formula==='1D100<='+sk.name&&(p.success||p.failure));perform(sk.name,'1D100<='+effectiveSkillValue(sk),preset??{}, {actorId:a.id,skill:true})}),edit=button('⋯','edit',()=>skillDialog(i));roll.disabled=!a.rollable||rollDisabled();edit.disabled=!editable;actions.append(roll,edit);
   row.append(name,value);
   const preview=el('div','skill-modifier');
   preview.hidden=true;
@@ -333,16 +359,102 @@ function renderSkills(a){
  }
 }
 function rollActor(){const a=actor();return a.rollable?a:actorFor('self')}
+let seat='',rules={rev:0,all:false,blocked:[],presets:[]},rulesKey='';
+function restoreControls(){
+ let saved;
+ try{saved=JSON.parse(sessionStorage.getItem('table-controls'))}catch{}
+ if(saved?.room!==room)saved=null;
+ seat=validSeat(saved?.seat)?saved.seat:uid();
+ const prior=role==='keeper'?cleanRules(saved?.rules):null;
+ rules={rev:prior?.rev??0,all:prior?.all??false,blocked:prior?.blocked??[],presets:[]};
+ rulesKey='';saveControls()
+}
+function saveControls(){
+ try{sessionStorage.setItem('table-controls',JSON.stringify({room,seat,rules:{...rules,presets:[]}}))}catch{}
+}
+function rollDisabled(){
+ return !!room&&role==='player'&&(!rules.rev||blockedBy(rules,seat))
+}
+function renderControls(){
+ const disabled=rollDisabled(),manager=room&&role==='keeper';
+ $('roll-access').hidden=!manager;
+ $('roll-access').textContent=rules.all?'全員禁止中':'ロール制限';
+ const note=$('roll-notice');
+ note.hidden=!disabled;
+ note.textContent=!rules.rev?'KPの設定を受信中です':'KPがロールを一時停止しています';
+ for(const b of document.querySelectorAll('#quick-dice button,#roll-form [type=submit],#presets .outline-gold'))b.disabled=disabled;
+ for(const b of document.querySelectorAll('.skill-actions .outline-gold'))b.disabled=disabled||!actor().rollable;
+ $('clear-table').disabled=disabled;
+}
+async function publishRules(force=false){
+ if(!room||role!=='keeper'||!keeperKeys||suspended)return;
+ const key=JSON.stringify([rules.all,rules.blocked,sheet.custom]);
+ if(key!==rulesKey){
+  rulesKey=key;
+  rules={...rules,rev:Math.max(Date.now(),rules.rev+1),presets:sheet.custom.map(p=>({...p}))};
+  saveControls()
+ }else if(!force)return;
+ const m={from:self,rules};
+ try{
+  const signature=await signRules(keeperKeys,m);
+  if(m.from===self&&m.rules===rules&&role==='keeper')send('table-rules',{rules,signature})
+ }catch{toast('卓の設定を送信できませんでした')}
+}
+async function receiveRules(m){
+ const session=self;
+ if(role!=='player'||m.role!=='keeper'||!m.rules||m.rules.rev<=rules.rev)return;
+ if(keeperPublic&&!await verifyRules(keeperPublic,m))return;
+ const next=cleanRules(m.rules);
+ if(!next||next.rev<=rules.rev||!room||session!==self||suspended||role!=='player')return;
+ const was=rollDisabled(),ready=rules.rev>0;
+ rules=next;renderPresets();
+ if(ready&&was!==rollDisabled())toast(rollDisabled()?'KPがロールを一時停止しました':'ロールできるようになりました')
+}
+$('roll-access').onclick=()=>{
+ if(!room||role!=='keeper')return;
+ openDialog('参加者のロール制限','卓に反映',()=>{
+  const root=$('dialog-content');
+  function check(text,checked){
+   const label=el('label','access-item'),box=el('input');
+   box.type='checkbox';box.checked=checked;label.append(box,el('span','',text));root.append(label);return box
+  }
+  const all=check('PL全員のロールを禁止（途中参加を含む）',rules.all);
+  root.append(el('p','hint','個別に禁止するPLを選択できます。全員禁止を解除しても個別の設定は残ります。'));
+  const people=[];
+  for(const [id,p] of peers)if(p.role==='player'&&p.sheet){
+   const key=p.seat||id;
+   people.push([key,check(p.sheet.name+' ・ '+id.slice(0,5),rules.blocked.includes(key))])
+  }
+  if(!people.length)root.append(el('p','hint','参加中のPLはいません。'));
+  return()=>{
+   if(!room||role!=='keeper')return;
+   const ids=new Set(rules.blocked);
+   for(const [id,box] of people)box.checked?ids.add(id):ids.delete(id);
+   rules={...rules,all:all.checked,blocked:[...ids].slice(-256)};
+   publishRules(true);renderControls();toast('ロール制限を更新しました')
+  }
+ })
+};
+
 function renderPresets(){
- const a=rollActor(),list=$('presets');list.replaceChildren();$('add-preset').disabled=!a.editable;
+ const a=rollActor(),list=$('presets'),canEdit=role==='keeper';
+ list.replaceChildren();$('add-preset').hidden=!canEdit;
+ $('preset-source').textContent=room?(canEdit?'KPの追加・編集は卓全員に共有されます。':'共有プリセットは自分の能力値・技能値で判定します。'):(canEdit?'追加したプリセットはルーム作成時に共有されます。':'プリセットの作成はKPが行えます。');
  for(const p of presetsFor(a.s)){
-  if(a.public){try{rollFormula(p.formula,actorVars(a),()=>1)}catch{continue}}
+  if(a.public){
+   try{rollFormula(sanityCheck(p.formula)?.formula??p.formula,actorVars(a),()=>1)}catch{continue}
+  }
   const row=el('div','preset'),copy=el('div','preset-copy');
-  let effect=p.success;if(a.public&&effect){try{rollFormula(effect,actorVars(a),()=>1)}catch{effect=''}}
-  copy.append(el('b','',p.name),el('small','',p.formula+(effect?' → '+effect:'')));
-  row.append(copy,button('▷ 実行','outline-gold',()=>perform(p.name,p.formula,{...p,success:effect},{actorId:a.id})));
-  if(a.editable){const edit=button('⋯','edit',()=>presetDialog(p));edit.title=p.name+' の設定';row.append(edit)}list.append(row)
+  let effect=p.success,failure=p.failure;
+  if(a.public){
+   try{if(effect)rollFormula(effect,actorVars(a),()=>1)}catch{effect=''}
+   try{if(failure)rollFormula(failure,actorVars(a),()=>1)}catch{failure=''}
+  }
+  copy.append(el('b','',(p.shared?'卓 ・ ':'')+p.name),el('small','',p.formula+(effect?' → '+effect:'')+(failure?' / '+failure:'')));
+  row.append(copy,button('▷ 実行','outline-gold',()=>perform(p.name,p.formula,{...p,success:effect,failure},{actorId:a.id})));
+  if(canEdit){const edit=button('⋯','edit',()=>presetDialog(p));edit.title=p.name+' の設定';row.append(edit)}list.append(row)
  }
+ renderControls()
 }
 function renderMembers(){
  const list=$('sheet-select');list.replaceChildren(new Option('自分'+(role==='keeper'?'（KP）':''),'self'));
@@ -361,7 +473,7 @@ function changeEdition(edition){
 }
 $('character-name').addEventListener('input',e=>{const a=actor();if(!a.editable)return;a.s.name=txt(e.target.value,40);chat.identity();persistActor(a);renderMembers();$('roll-actor').textContent='ロール対象：'+a.s.name});
 $('auto-complete').onchange=e=>{const a=actor();if(!a.editable)return;a.s.autoComplete=e.target.checked;persistActor(a);renderSheet()};
-$('init-vitals').onclick=()=>{const a=actor();if(!a.editable||!a.s.autoComplete)return;if(!confirm('HP・MPを最大値、SANを初期値に戻しますか？'))return;applyDerived(a.s,{initial:true});persistActor(a);renderSheet()};
+$('init-vitals').onclick=()=>{const a=actor();if(!a.editable||!a.s.autoComplete)return;if(!confirm('HP・MPを最大値、SANを初期値に戻しますか？'))return;applyDerived(a.s,{initial:true});a.s.sanStart=a.s.san;persistActor(a);renderSheet()};
 $('edition').onchange=e=>changeEdition(e.target.value);$('sheet-select').onchange=e=>selectActor(e.target.value);
 function askDeleteNPC(n){
  if(role!=='keeper'||!npcs.includes(n))return;
@@ -459,35 +571,69 @@ function attachDBButton(input,getActor){
 }
 const refreshRollDB=attachDBButton($('formula'),rollActor);
 function presetDialog(p){
- const a=rollActor();if(!a.editable)return;
- const sh=a.s,custom=p&&!p.id.startsWith('base-');
+ if(role!=='keeper')return;
+ const a=p?.npcOnly?rollActor():actorFor('self');if(!a.editable)return;
+ const sh=a.s,custom=p&&!p.base;
  openDialog(custom?'プリセットを編集':p?'プリセットをコピー':'プリセットを追加','保存',()=>{
-  const root=$('dialog-content'),n=field('行動名',p?.name??'');
+  const root=$('dialog-content');
+  root.append(el('p','hint',p?.npcOnly?'このNPC専用です。':'卓に共有されます。技能名は各キャラの技能欄と一致させてください。'));
+  const n=field('行動名',p?.name??'');
   const f=field('判定・計算式',p?.formula??'1D100');
+  root.append(el('p','hint','SANチェックの例　0/1D6 SANc （成功時／失敗時の減少量）'));
   attachDBButton(f,()=>a);
   const s=field('成功後の式（任意）',p?.success??'','text','例：1D6');
   attachDBButton(s,()=>a);
   const r=field('失敗後の式（任意）',p?.failure??'','text','例：1D3');
   root.append(el('p','notice','武器の例　判定に「1D100<=近接戦闘」、成功後に「1D6」を入力し、隣の「＋ DB」でダメージボーナスを加算できます。追加ロールは判定結果の後に表示されます。'));
   if(custom)root.append(button('プリセットを削除','danger',()=>{
-   sh.custom=sh.custom.filter(x=>x.id!==p.id);persistActor(a);renderPresets();$('dialog').close()
+   sh.custom=sh.custom.filter(x=>x.id!==p.id);persistActor(a);publishRules();renderPresets();$('dialog').close()
   }));
   return()=>{
    if(!n.value.trim())throw Error('行動名を入力してください');
-   const check=rollFormula(f.value,vars(sh),()=>1);
+   const san=sanityCheck(f.value);
+   if(san&&(s.value.trim()||r.value.trim()))throw Error('SANcは成功・失敗の減少量を式に含めてください');
+   if(!custom&&sh.custom.length>=50)throw Error('追加プリセットは50件までです');
+   const values=vars(sh);
+   // A keeper may prepare a skill that only exists on a player's sheet.
+   for(const source of [f.value,s.value,r.value]){
+    for(const key of source.normalize('NFKC').match(/[\p{L}_][\p{L}\p{N}_]*/gu)??[]){
+     if(!Object.hasOwn(values,key)&&!Object.hasOwn(values,key.toUpperCase()))values[key]=1
+    }
+   }
+   const check=rollFormula(san?.formula??f.value,values,()=>1);
    if(check.success===null&&(s.value.trim()||r.value.trim()))throw Error('追加ロールには「1D100<=近接戦闘」などの判定式が必要です。ダメージだけ振る場合は「判定・計算式」に入力してください。');
-   if(s.value.trim())rollFormula(s.value,vars(sh),()=>1);
-   if(r.value.trim())rollFormula(r.value,vars(sh),()=>1);
+   if(s.value.trim())rollFormula(s.value,values,()=>1);
+   if(r.value.trim())rollFormula(r.value,values,()=>1);
    const obj={id:custom?p.id:uid(),name:txt(n.value.trim(),50),formula:txt(f.value,180),success:txt(s.value,180),failure:txt(r.value,180)};
    if(custom)sh.custom=sh.custom.map(x=>x.id===p.id?obj:x);else sh.custom.push(obj);
-   persistActor(a);renderPresets()
+   persistActor(a);publishRules();renderPresets()
   }
  })
 }
 $('add-preset').onclick=()=>presetDialog();
+const localLosses=new Map();
+function showLossButton(box,e){
+ const loss=localLosses.get(e.id);
+ if(!loss||!e.followup||!e.followup.total)return;
+ const {a}=loss;
+ if(!editableActor(a))return;
+ const apply=button(loss.applied?'SAN反映済み':'SAN −'+e.followup.total+' を反映','compact loss-apply',()=>{
+  if(!editableActor(a)||loss.applied)return;
+  if(a.s.san!==loss.before){toast('SANが変更されています。現在値を確認して手動で反映してください');return}
+  a.s.san=Math.max(0,loss.before-e.followup.total);
+  if(!persistActor(a,false,{requireSave:true})){a.s.san=loss.before;return}
+  loss.applied=true;
+  if(view===a.id)renderSheet();renderLog();toast(a.s.name+'　SAN '+loss.before+' → '+a.s.san)
+ });
+ apply.disabled=!!loss.applied;box.append(apply);
+}
 function perform(name,formula,preset={},opts={}){
+ if(rollDisabled()){toast($('roll-notice').textContent);return false}
  try{
   const a=opts.actorId?actorFor(opts.actorId):rollActor();if(!a?.rollable)throw Error('このキャラクターのロールはできません');
+  const san=sanityCheck(formula);
+  if(san){formula=san.formula;name=name?.trim()||san.name;preset={...preset,...san}}
+  const isSan=!!san||(formula==='1D100<=SAN'&&!!preset.success&&!!preset.failure);
   const hiddenCustom=a.npc&&preset.id&&!preset.id.startsWith('base-')&&NPC_VISIBILITY_KEYS.some(k=>k!=='portrait'&&!a.npc.visibility[k]);
   const privateRoll=(f,options={})=>!!options.forcePrivate||(role==='keeper'&&$('secret-roll').checked)||!!(a.npc&&npcRollIsPrivate(a.npc,f,{...options,forcePrivate:options.forcePrivate||hiddenCustom}));
   const makeEvent=(n,f,secret)=>{
@@ -499,7 +645,14 @@ function perform(name,formula,preset={},opts={}){
   let error='';
   // Resolve the follow-up with the same actor at the same time, then reveal
   // it after the first animation. One message keeps both stages in order.
-  if(effect.trim()){try{event.followup=makeEvent(event.success?'成功後のロール':'失敗後のロール',effect,privateRoll(effect,{forcePrivate:event.private}))}catch(err){error='追加ロール: '+err.message;toast(error)}}
+  if(effect.trim()){try{event.followup=makeEvent(isSan?'SAN減少':event.success?'成功後のロール':'失敗後のロール',effect,privateRoll(effect,{forcePrivate:event.private}))}catch(err){error='追加ロール: '+err.message;toast(error)}}
+  if(isSan&&event.followup&&event.followup.total<0){
+   event.followup.total=0;event.followup.calculation='減少量の下限 0';
+  }
+  if(isSan&&event.followup&&editableActor(a)){
+   localLosses.set(event.id,{a,before:a.s.san});
+   if(localLosses.size>200)localLosses.delete(localLosses.keys().next().value)
+  }
   $('formula-error').textContent=error;addRoll(event,true);if(!event.private)send('roll',{event:shareableLogs([event])[0]});return true
  }catch(e){$('formula-error').textContent=e.message;toast(e.message);return false}
 }
@@ -545,7 +698,7 @@ function nextRoll(){
   rollTimer=setTimeout(()=>{
    $('dice-table').classList.add('chained');$('secondary-roll').hidden=false;
    startStage(e.followup,'effect',effectRenderer,skip);
-   rollTimer=setTimeout(()=>{finishStage(e.followup,'effect');pendingReveal.delete(e.id);renderLog();done()},duration)
+   rollTimer=setTimeout(()=>{finishStage(e.followup,'effect');pendingReveal.delete(e.id);renderLog();done()},e.followup.rolls.length?duration:0)
   },skip?0:300)
  },duration);
 }
@@ -558,6 +711,7 @@ function renderLog(){
   left.append(line,el('div','log-title',e.name),el('div','log-formula',e.formula));if(equation(e))left.append(el('div','log-calc',equation(e)));
   right.append(el('div','log-number',String(e.total)),el('div',`log-level ${e.success===false?'result-bad':'result-good'}`,e.status));box.append(left,right);
   if(e.followup){const f=e.followup,sub=el('div','log-followup'),copy=el('div');copy.append(el('div','log-formula','↳ '+f.name+(f.private?' 🔒 KPのみ':'')+'　'+f.formula));if(equation(f))copy.append(el('div','log-calc',equation(f)));sub.append(copy,el('div','log-number',String(f.total)+(f.status?' · '+f.status:'')));box.append(sub)}
+  showLossButton(box,e);
   box.title=e.rolls.map(r=>`D${r.sides}: ${r.value}`).join(', ');root.append(box)
  }
 }
@@ -606,15 +760,19 @@ function renderNPCReference(container,n){
  main.append(status);card.append(main);container.replaceChildren(card);
 }
 function renderScene(){
- const isDoc=sceneState.kind==='document',isDrawing=sceneState.kind==='drawing',isNPC=sceneState.kind==='npc',structured=isDoc||isDrawing||isNPC,hasImage=!!sceneState.url,has=structured||hasImage,allowed=canPublishScene();
+ const isDoc=sceneState.kind==='document',isDrawing=sceneState.kind==='drawing',isNPC=sceneState.kind==='npc',gallery=sceneState.kind==='gallery',structured=isDoc||isDrawing||isNPC||gallery,hasImage=!!sceneState.url,has=structured||hasImage,allowed=canPublishScene();
  $('scene-image').hidden=!hasImage;$('scene-document').hidden=!structured;$('scene-empty').hidden=has;$('scene-overlay').hidden=!has||!allowed;$('scene-create-actions').hidden=!allowed;
  $('scene-empty').dataset.locked=String(!allowed);$('scene-empty').querySelector('h3').textContent=allowed?'画像・資料を共有':'シーンを待機中';$('scene-empty').querySelector('p').textContent=allowed?'シナリオの風景や資料を全員に表示できます。':'KPが公開した画像・資料がここに表示されます。';
  if(hasImage)$('scene-image').src=sceneState.url;else $('scene-image').removeAttribute('src');
- if(isDoc)renderHandout($('scene-document'),sceneState);
+ $('add-image').hidden=!allowed||!(gallery||hasImage);
+ $('add-image').disabled=gallery&&sceneState.images.length>=6;
+ $('clear-image').textContent=gallery?'全て削除':'削除';
+ if(gallery)renderGallery(sceneState.images,allowed);
+ else if(isDoc)renderHandout($('scene-document'),sceneState);
  else if(isDrawing){const wrap=el('div','vector-sheet');wrap.append(vectorSVG(sceneState.drawing));$('scene-document').replaceChildren(wrap)}
  else if(isNPC)renderNPCReference($('scene-document'),sceneState.npc);
  else $('scene-document').replaceChildren();
- $('edit-document').textContent=isDoc?'資料を編集':'資料を作成';$('replace-image').textContent=structured?'画像に変更':'画像を変更';$('edit-drawing').textContent=isDrawing?'描画を編集':'お絵かき';
+ $('edit-document').textContent=isDoc?'資料を編集':'資料を作成';$('replace-image').textContent=gallery?'全て差替':structured?'画像に変更':'画像を変更';$('edit-drawing').textContent=isDrawing?'描画を編集':'お絵かき';
  zoom=1;updateZoom();
 }
 const validScene=s=>!!cleanScene(s);
@@ -647,8 +805,85 @@ function drawingDialog(){
 $('create-document').onclick=$('edit-document').onclick=documentDialog;
 $('create-drawing').onclick=$('edit-drawing').onclick=drawingDialog;
 
-async function compressImage(f){if(!/^image\/(jpeg|png|webp|gif)$/.test(f.type)||f.size>15e6)throw Error('PNG・JPEG・WebP・GIF、15MB以下の画像を選択してください');const bmp=await createImageBitmap(f);const canvas=el('canvas'),ctx=canvas.getContext('2d');let size=1280;for(let attempt=0;attempt<6;attempt++){const sc=Math.min(1,size/Math.max(bmp.width,bmp.height));canvas.width=Math.max(1,Math.round(bmp.width*sc));canvas.height=Math.max(1,Math.round(bmp.height*sc));ctx.fillStyle='#151515';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bmp,0,0,canvas.width,canvas.height);const data=canvas.toDataURL('image/jpeg',.80-attempt*.07);if(data.length<340000){bmp.close();return data}size*=.8}bmp.close();throw Error('画像を小さくしてください')}
-$('share-image').onclick=$('replace-image').onclick=()=>$('image-file').click();$('image-file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;const url=await compressImage(f);setScene({kind:'image',url,name:f.name,ts:sceneStamp()});toast('画像を共有しました')}catch(err){toast(err.message)}finally{e.target.value=''}};$('clear-image').onclick=()=>setScene({kind:'image',url:'',name:'',ts:sceneStamp()});function updateZoom(){$('zoom-value').textContent=Math.round(zoom*100)+'%';$('scene-image').style.transform=`scale(${zoom})`;const card=$('scene-document').firstElementChild;if(card)card.style.zoom=String(zoom)}$('zoom-out').onclick=()=>{zoom=clamp(zoom-.25,.5,3);updateZoom()};$('zoom-in').onclick=()=>{zoom=clamp(zoom+.25,.5,3);updateZoom()};$('fullscreen-scene').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await $('scene').requestFullscreen()}catch{toast('全画面表示に対応していません')}};
+function sceneImages(){
+ if(sceneState.kind==='gallery')return sceneState.images;
+ return sceneState.url?[{url:sceneState.url,name:sceneState.name}]:[]
+}
+function placeImages(images){
+ const ts=sceneStamp();
+ if(images.length>1)setScene({kind:'gallery',images,ts});
+ else setScene({kind:'image',url:images[0]?.url??'',name:images[0]?.name??'',ts})
+}
+function renderGallery(images,allowed){
+ const grid=el('div','image-grid');
+ grid.style.setProperty('--cols',images.length>4?3:2);
+ grid.style.setProperty('--rows',images.length>2?2:1);
+ images.forEach((item,index)=>{
+  const tile=el('div','image-tile'),img=el('img');
+  img.src=item.url;img.alt='画像 '+(index+1);
+  const focus=button('','image-focus',()=>{
+   const expanded=tile.classList.toggle('expanded');
+   grid.classList.toggle('focused',expanded);
+   focus.setAttribute('aria-pressed',String(expanded));
+   focus.title=expanded?'一覧に戻す':'画像を拡大';
+   zoom=1;updateZoom()
+  });
+  focus.title='画像を拡大';focus.setAttribute('aria-pressed','false');
+  focus.append(img);tile.append(focus);
+  if(allowed){
+   const erase=button('×','remove-image',()=>{
+    if(canPublishScene()&&sceneState.images===images)placeImages(images.filter((_,i)=>i!==index))
+   });
+   erase.title='画像 '+(index+1)+' を外す';erase.setAttribute('aria-label',erase.title);tile.append(erase)
+  }
+  grid.append(tile)
+ });
+ $('scene-document').replaceChildren(grid)
+}
+async function compressImage(f,limit){
+ if(!/^image\/(jpeg|png|webp|gif)$/.test(f.type)||f.size>15e6)throw Error('PNG・JPEG・WebP・GIF、15MB以下の画像を選択してください');
+ const bmp=await createImageBitmap(f);
+ try{
+  const canvas=el('canvas'),ctx=canvas.getContext('2d');let size=1280;
+  for(let attempt=0;attempt<10;attempt++){
+   const sc=Math.min(1,size/Math.max(bmp.width,bmp.height));
+   canvas.width=Math.max(1,Math.round(bmp.width*sc));canvas.height=Math.max(1,Math.round(bmp.height*sc));
+   ctx.fillStyle='#151515';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bmp,0,0,canvas.width,canvas.height);
+   const data=canvas.toDataURL('image/jpeg',Math.max(.54,.82-attempt*.05));
+   if(data.length<limit)return data;
+   size*=.8
+  }
+  throw Error('画像を小さくしてください')
+ }finally{bmp.close()}
+}
+let appendImages=false;
+function pickImages(append){
+ if(!canPublishScene())return;
+ appendImages=append;$('image-file').click()
+}
+$('share-image').onclick=$('replace-image').onclick=()=>pickImages(false);
+$('add-image').onclick=()=>pickImages(true);
+$('image-file').onchange=async e=>{
+ const files=[...e.target.files],original=sceneState;
+ e.target.value='';
+ if(!canPublishScene()||!files.length)return;
+ const old=appendImages?sceneImages():[],count=old.length+files.length;
+ if(count>6){toast('画像は合計6枚まで選べます');return}
+ const limit=Math.min(340000,Math.floor(450000/count)),images=[];
+ try{
+  for(const item of old){
+   if(item.url.length<limit)images.push(item);
+   else{
+    const blob=await (await fetch(item.url)).blob();
+    images.push({url:await compressImage(blob,limit),name:item.name})
+   }
+  }
+  for(const file of files)images.push({url:await compressImage(file,limit),name:file.name});
+  if(original!==sceneState||!canPublishScene())return;
+  placeImages(images);toast(images.length+'枚の画像を表示しました')
+ }catch(err){toast(err.message)}
+};
+$('clear-image').onclick=()=>setScene({kind:'image',url:'',name:'',ts:sceneStamp()});function updateZoom(){$('zoom-value').textContent=Math.round(zoom*100)+'%';$('scene-image').style.transform=`scale(${zoom})`;const card=$('scene-document').firstElementChild;if(card?.classList.contains('image-grid')){card.style.width=card.style.height=(zoom*100)+'%'}else if(card)card.style.zoom=String(zoom)}$('zoom-out').onclick=()=>{zoom=clamp(zoom-.25,.5,3);updateZoom()};$('zoom-in').onclick=()=>{zoom=clamp(zoom+.25,.5,3);updateZoom()};$('fullscreen-scene').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await $('scene').requestFullscreen()}catch{toast('全画面表示に対応していません')}};
 const pendingEdits=new Map(),handledEdits=new Set();
 let keeperKeys=null,keeperPublic='',sheetSequence=0;
 function editPlayerStats(id){
@@ -715,13 +950,15 @@ function receiveStatReply(m){
  const messages={saved:'変更を反映しました',declined:'PLが変更をキャンセルしました',storage:'PL側で保存できませんでした',conflict:'変更が競合したか、入力値が範囲外です。開き直してください'};
  toast(pending.name+'　'+(messages[m.status]??'変更を確認できませんでした'))
 }
-function send(type,payload){if(!room||suspended)return;roomSync.send({id:uid(),from:self,role,type,presence:1,...payload}).catch(()=>toast('共有データの送信に失敗しました'))}
+function send(type,payload){if(!room||suspended)return;roomSync.send({id:uid(),from:self,role,type,seat,presence:1,...payload}).catch(()=>toast('共有データの送信に失敗しました'))}
 function receive(m){
  if(!room||!m||m.from===self||typeof m.from!=='string'||m.from.length>90)return;
+ if(m.type==='table-rules'){void receiveRules(m);return}
  if(m.type==='stat-edit'){void receivePlayerEdit(m);return}
  if(m.type==='stat-reply'){receiveStatReply(m);return}
  const known=peers.has(m.from);
  const peer=presence.receive(m);if(!peer)return;
+ if(validSeat(m.seat))peer.seat=m.seat;
  peer.role=m.role==='keeper'?'keeper':m.role==='player'?'player':peer.role??'player';
  if(m.type==='chat'||m.type==='chat-react'||m.type==='chat-history'){
   chat.receive(m);
@@ -768,12 +1005,17 @@ function receive(m){
   }
  }else if(m.type==='request'&&(!m.to||m.to===self)){
   chat.history(m.from);
-  publishSheet(true);publishNPCs(true);send('snapshot',{to:m.from,scene:role==='keeper'?sceneState:null,logs:shareableLogs(logs.filter(e=>!pendingReveal.has(e.id))),pending:shareableLogs(logs.filter(e=>pendingReveal.has(e.id)).reverse())});
+  if(role==='keeper')send('snapshot',{to:m.from,scene:sceneState});
+  publishSheet(true);publishNPCs(true);send('snapshot',{to:m.from,logs:shareableLogs(logs.filter(e=>!pendingReveal.has(e.id))),pending:shareableLogs(logs.filter(e=>pendingReveal.has(e.id)).reverse())});
  }else if(m.type==='snapshot'&&m.to===self){
   if(peer.role==='keeper'&&validScene(m.scene)&&m.scene.ts>sceneState.ts)setScene(m.scene,false);if(Array.isArray(m.logs))m.logs.filter(e=>!e?.private).slice(0,60).forEach(e=>addRoll(e,false));if(Array.isArray(m.pending))m.pending.filter(e=>!e?.private).slice(0,60).forEach(e=>addRoll(e,true));
  }else if(m.type==='scene'){
   if(peer.role==='keeper'&&validScene(m.scene)&&m.scene.ts>=sceneState.ts)setScene(m.scene,false);
- }else if(m.type==='roll'){if(!m.event?.private)addRoll(m.event,true)}else if(m.type==='table-clear'){clearTable()}
+ }else if(m.type==='roll'||m.type==='table-clear'){
+  if(peer.role==='player'&&blockedBy(rules,peer.seat||m.from))return;
+  if(m.type==='table-clear')clearTable();
+  else if(m.event?.who===m.from&&!m.event.private)addRoll(m.event,true)
+ }
  renderMembers();
 }
 function roomURL(){const u=new URL(location.href);u.hash='room='+room+(keeperPublic?'&kp='+keeperPublic:'');return u.href}
@@ -802,7 +1044,7 @@ async function startSharing(){
  await roomSync.open(room,memberId);
  if(!room||suspended||self!==memberId)return;
  send('request',{});publishSheet(true);publishNPCs(true);
- heartbeat=setInterval(()=>{publishSheet();publishNPCs()},20000);
+ heartbeat=setInterval(()=>{publishSheet();publishNPCs();publishRules(true)},20000);
  pulseTimer=setInterval(()=>send('pulse',{}),PULSE_MS);
  peerTimer=setInterval(()=>presence.tick(),500);
 }
@@ -810,14 +1052,15 @@ async function enter(secret,newRole='player',kp='',savedKeys=null){
  if(!validSecret(secret))throw Error('招待URLまたは32桁の招待コードを確認してください');if(room)leave();
  keeperKeys=newRole==='keeper'?(savedKeys||await createKeeperKeys()):null;
  keeperPublic=keeperKeys?.publicKey||kp;
- role=newRole==='keeper'?'keeper':'player';$('secret-roll').checked=false;room=secret;storeRoomRole();
- chat.reset();presence.reset();view='self';logs=[];clearTable();sceneState={url:'',name:'',ts:0};
+ role=newRole==='keeper'?'keeper':'player';$('secret-roll').checked=false;room=secret;restoreControls();storeRoomRole();
+ localLosses.clear();chat.reset();presence.reset();view='self';logs=[];clearTable();sceneState={url:'',name:'',ts:0};
  history.replaceState(null,'',roomURL());uiRoom();await startSharing();
 }
 function leave(){
  stopSharing();room='';keeperKeys=null;keeperPublic='';suspended=false;
- try{sessionStorage.removeItem('table-room-role')}catch{}
- chat.reset();presence.reset();view='self';logs=[];clearTable();sceneState={url:'',name:'',ts:0};
+ rules={rev:0,all:false,blocked:[],presets:[]};seat='';rulesKey='';
+ try{sessionStorage.removeItem('table-room-role');sessionStorage.removeItem('table-controls')}catch{}
+ localLosses.clear();chat.reset();presence.reset();view='self';logs=[];clearTable();sceneState={url:'',name:'',ts:0};
  history.replaceState(null,'',location.pathname+location.search);uiRoom();toast('ルームから退出しました')
 }
 // Do not leave on visibilitychange: switching apps or tabs is not an exit.

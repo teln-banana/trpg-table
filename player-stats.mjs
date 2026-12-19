@@ -51,17 +51,25 @@ export async function createKeeperKeys(){
  return {publicKey:pack(await crypto.subtle.exportKey('raw',pair.publicKey)),privateKey:await crypto.subtle.exportKey('jwk',pair.privateKey)};
 }
 export const validPublicKey=s=>typeof s==='string'&&/^[\w-]{87}$/.test(s);
+function rulesBytes(m){
+ return new TextEncoder().encode(JSON.stringify(['table-rules-v1',m.from,m.rules]));
+}
 function editBytes(m){
  return new TextEncoder().encode(JSON.stringify(['table-edit-v1',m.from,m.to,m.editId,m.changes]));
 }
-export async function signEdit(keys,m){
+async function signPacket(keys,m,bytes){
  const key=await crypto.subtle.importKey('jwk',keys.privateKey,alg,false,['sign']);
- return pack(await crypto.subtle.sign(signAlg,key,editBytes(m)));
+ return pack(await crypto.subtle.sign(signAlg,key,bytes(m)));
 }
-export async function verifyEdit(publicKey,m){
+async function verifyPacket(publicKey,m,bytes){
  if(!validPublicKey(publicKey)||typeof m.signature!=='string'||m.signature.length!==86)return false;
  try{
   const key=await crypto.subtle.importKey('raw',unpack(publicKey),alg,false,['verify']);
-  return await crypto.subtle.verify(signAlg,key,unpack(m.signature),editBytes(m))
+  return await crypto.subtle.verify(signAlg,key,unpack(m.signature),bytes(m))
  }catch{return false}
 }
+
+export const signEdit=(keys,m)=>signPacket(keys,m,editBytes);
+export const verifyEdit=(key,m)=>verifyPacket(key,m,editBytes);
+export const signRules=(keys,m)=>signPacket(keys,m,rulesBytes);
+export const verifyRules=(key,m)=>verifyPacket(key,m,rulesBytes);

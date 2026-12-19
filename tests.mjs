@@ -138,3 +138,55 @@ test('same weapon formula uses current actor DB exactly once including zero and 
  }
  assert.throws(()=>rollFormula(weapon,publicNPCVars(projectNPC(testNPC,false)),()=>1),/未登録/);
 });
+
+import {sanityBand,shockFormula,sanityCheck} from './checks.mjs';
+import {signRules,verifyRules} from './player-stats.mjs';
+import {blockedBy,cleanRules} from './table-rules.mjs';
+test('shock checks use the character edition and CON',()=>{
+ for(const [edition,CON] of [['6',12],['7',60]]){
+  assert.equal(rollFormula(shockFormula(edition),{CON},()=>60).success,true);
+  assert.equal(rollFormula(shockFormula(edition),{CON},()=>61).success,false);
+ }
+});
+test('SANc selects one loss expression only, including zero, and leaves division alone',()=>{
+ const p=sanityCheck('０／１ｄ６ SANc');
+ assert.deepEqual(p,sanityCheck('SANチェック 0/1D6'));
+ for(const [n,expected] of [[35,0],[36,4]]){
+  const r=rollFormula(p.formula,{SAN:35},()=>n);
+  assert.equal(rollFormula(r.success?p.success:p.failure,{},()=>4).total,expected)
+ }
+ assert.equal(sanityCheck('SANC 1D3/1D6+1').failure,'1D6+1');
+ assert.equal(sanityCheck('SAN/2'),null);
+ for(const bad of ['0/DB SANc','SANC 1/','SANC 0/1D0','SANC 0/1/2'])assert.throws(()=>sanityCheck(bad))
+});
+test('sanity band follows fixed baseline and respects NPC visibility',()=>{
+ assert.deepEqual(sanityBand({san:54,sanStart:67}),{threshold:53,remaining:1,reached:false});
+ assert.equal(sanityBand({san:53,sanStart:67}).reached,true);
+ assert.equal(sanityBand({san:50,sanStart:50}).remaining,10);
+ const npc={...testNPC,sheet:{...testNPC.sheet,sanStart:65}};
+ assert.equal(projectNPC(npc).sanStart,undefined);
+ assert.equal(sanityBand(projectNPC({...npc,visibility:{san:true}})).threshold,52);
+});
+test('gallery accepts bounded raster images and rejects invalid items and oversized groups',()=>{
+ const item={url:'data:image/png;base64,AAAA',name:'地図'};
+ const g={kind:'gallery',images:[item,item],ts:2};
+ assert.deepEqual(cleanScene(g),g);
+ for(const images of [[item],[item,{url:'https://example.org'}],[item,{url:'data:image/svg+xml;base64,AAAA'}],Array(7).fill(item),Array(3).fill({...item,url:item.url+'A'.repeat(160000)})]){
+  assert.equal(cleanScene({...g,images}),null);
+ }
+});
+test('KP rules authenticate both shared presets and roll restrictions',async()=>{
+ const keys=await createKeeperKeys(),other=await createKeeperKeys();
+ const rules={rev:1,blocked:['a'],all:false,presets:[{id:'x',name:'行動',formula:'1D100<=目星',success:'1D6',failure:'0'}]};
+ const packet={from:'keeper',rules};
+ packet.signature=await signRules(keys,packet);
+ assert.equal(await verifyRules(keys.publicKey,packet),true);
+ assert.equal(await verifyRules(other.publicKey,packet),false);
+ assert.equal(await verifyRules(keys.publicKey,{...packet,rules:{...rules,blocked:[]}}),false);
+ assert.equal(await verifyRules(keys.publicKey,{...packet,rules:{...rules,presets:[]}}),false);
+ assert.deepEqual(cleanRules(rules),rules);
+ assert.equal(blockedBy(rules,'a'),true);assert.equal(blockedBy(rules,'b'),false);
+ assert.equal(blockedBy({...rules,all:true},'b'),true);
+ assert.equal(cleanRules({...rules,presets:[null]}),null);
+ assert.equal(cleanRules({...rules,blocked:[{}]}),null);
+});

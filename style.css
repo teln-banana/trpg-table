@@ -215,3 +215,28 @@
  .chat-actions{justify-content:flex-end}
  .chat-reactions button,.chat-head button,#chat-send{min-height:34px}
 }
+
+#san-band{border:1px solid var(--line);background:#242426;padding:7px 9px;margin:-5px 0 15px;border-radius:6px}
+.san-line{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px;font-size:12px}
+#san-threshold{color:var(--gold)}
+#san-band.reached{background:#392528;border-color:#97534d}
+#san-band.reached .san-line:first-child,#san-band.reached #san-threshold{color:#ffaaa1}
+#san-controls{margin-top:7px;color:#c6c3bd}
+#san-start[type=number]{width:51px;height:26px;font-size:13px;padding:3px 4px}
+#san-reset{font-size:11px;padding:3px 6px}
+.loss-apply{grid-column:1/-1;justify-self:start;color:var(--gold)}
+.scene-document:has(.image-grid){display:block;padding:5px}
+.image-grid{display:grid;width:100%;height:100%;gap:5px;grid-template-columns:repeat(var(--cols),minmax(0,1fr));grid-template-rows:repeat(var(--rows),minmax(0,1fr))}
+.image-tile{position:relative;min-height:0;min-width:0}
+.image-grid.focused .image-tile:not(.expanded){display:none}
+.image-tile.expanded{grid-column:1/-1;grid-row:1/-1}
+.image-focus{height:100%;width:100%;min-height:0;padding:0;background:#161618;border-color:#383738;display:block;cursor:zoom-in}
+.image-focus img{width:100%;height:100%;object-fit:contain}
+.expanded .image-focus{cursor:zoom-out}
+.remove-image{position:absolute;right:5px;top:5px;background:#121214cf;border:1px solid #fff4;border-radius:50%;min-height:26px;width:26px;padding:0;font-size:18px}
+.scene-overlay button{font-size:12px;padding:3px 7px;min-height:28px}
+#roll-notice{font-size:13px;padding:7px 9px;margin-bottom:12px;color:#ffc8b1;border:1px solid #77534a;background:#352423;border-radius:6px}
+#preset-source{font-size:11px;line-height:1.55;margin:-4px 0 8px}
+.access-item{display:flex;align-items:center;gap:8px;padding:9px 11px;border:1px solid var(--line);border-radius:6px;cursor:pointer;overflow-wrap:anywhere}
+.access-item:has(:checked){color:#f1b7a1;border-color:#895e47;background:#332621}
+.access-item input{height:17px;width:17px;flex-shrink:0}

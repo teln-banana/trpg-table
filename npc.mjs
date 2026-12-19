@@ -2,7 +2,7 @@
 // Missing values are intentionally omitted. They are never filled from defaults.
 import {damageBonus} from './dice.mjs';
 import {publicSkills} from './skill-points.mjs?v=skillpoints1';
-import {cleanPortrait} from './handouts.mjs?v=character2';
+import {cleanPortrait} from './handouts.mjs?v=table2';
 export const NPC_STAT_KEYS=['STR','CON','POW','DEX','APP','SIZ','INT','EDU','LUCK'];
 export const NPC_VISIBILITY_KEYS=['portrait','hp','san','mp',...NPC_STAT_KEYS,'DB','skills'];
 export function defaultVisibility(ally=false){return Object.fromEntries(NPC_VISIBILITY_KEYS.map(key=>[key,ally||key==='portrait']))}
@@ -14,6 +14,7 @@ export function projectNPC(npc,withPortrait=true){
  const s=npc.sheet,v=cleanVisibility(npc.visibility),out={id:npc.id,name:s.name||'NPC',edition:s.edition,stats:{}};
  for(const k of NPC_STAT_KEYS)if(v[k])out.stats[k]=s.stats[k];
  for(const k of ['hp','san','mp'])if(v[k]){out[k]=s[k];out[k+'Max']=s[k+'Max']}
+ if(v.san&&validVal(s.sanStart))out.sanStart=s.sanStart;
  if(v.DB)out.DB=damageBonus(s.edition,s.stats.STR,s.stats.SIZ);
  if(v.skills)out.skills=publicSkills(s.skills);
  if(v.portrait){const portrait=cleanPortrait(s.portrait);if(portrait){out.portraitRev=s.portraitRev||1;if(withPortrait)out.portrait=portrait}}
@@ -25,6 +26,7 @@ export function cleanPublicNPC(input){
  if(input.characterType==='player')out.characterType='player';
  for(const k of NPC_STAT_KEYS)if(validVal(input.stats?.[k]))out.stats[k]=input.stats[k];
  for(const k of ['hp','san','mp'])if(validVal(input[k])&&validVal(input[k+'Max'])){out[k]=input[k];out[k+'Max']=input[k+'Max']}
+ if(validVal(out.san)&&validVal(input.sanStart))out.sanStart=input.sanStart;
  if(typeof input.DB==='string'&&/^(?:-?\d+|-?\d+D\d+)$/i.test(input.DB)&&input.DB.length<=20)out.DB=input.DB;
  if(Array.isArray(input.skills))out.skills=input.skills.slice(0,100).filter(x=>x&&typeof x.name==='string'&&validVal(x.value)&&x.value<=100).map(x=>({name:str(x.name,40),value:x.value}));
  if(Number.isSafeInteger(input.portraitRev)&&input.portraitRev>=0)out.portraitRev=input.portraitRev;
