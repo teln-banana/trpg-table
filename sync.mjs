@@ -14,15 +14,31 @@ export const BROKERS=Object.freeze([
  {name:'Mosquitto',url:'wss://test.mosquitto.org:8081/mqtt'}
 ]);
 
+async function encodeMessage(key,message){
+ const iv=crypto.getRandomValues(new Uint8Array(12));
+ const payload=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,enc.encode(JSON.stringify(message)));
+ const data=concat(iv,new Uint8Array(payload));let bin='';
+ for(let i=0;i<data.length;i+=16384)bin+=String.fromCharCode(...data.subarray(i,i+16384));
+ const wire=btoa(bin);if(wire.length>800000)throw Error('共有データが大きすぎます');
+ return wire;
+}
+const publishPacket=(topic,wire)=>frame(0x30,concat(str(topic),enc.encode(wire)));
+
 class Relay {
  constructor(room,endpoint,gen){this.room=room;this.endpoint=endpoint;this.gen=gen;this.state='connecting';this.attempt=0;this.socket=null;this.buffer=bytes();this.active=true}
- connect(){
+ async connect(){
   if(!this.active||this.room.generation!==this.gen)return;
   this.state='connecting';this.reason='';this.room.status();
+  // A will reports only this socket, never a definitive departure.
+  const from=this.room.memberId;
+  let will;
+  try{if(from)will=await encodeMessage(this.room.key,{id:newSecret(),from,type:'link-down'})}
+  catch{this.retry('切断通知を準備できません');return}
+  if(!this.active||this.room.generation!==this.gen)return;
   let ws;try{ws=new this.room.WebSocketImpl(this.endpoint.url,'mqtt')}catch{this.retry('WebSocket接続を開始できません');return}
   this.socket=ws;this.buffer=bytes();this.lastRx=Date.now();ws.binaryType='arraybuffer';
   const current=()=>this.active&&this.socket===ws&&this.room.generation===this.gen;
-  ws.onopen=()=>{if(!current())return;try{ws.send(frame(0x10,concat(str('MQTT'),bytes(4,2),u16(30),str('tt-'+newSecret().slice(0,18)))))}catch{this.disconnect('MQTT接続要求に失敗')}};
+  ws.onopen=()=>{if(!current())return;try{ws.send(frame(0x10,concat(str('MQTT'),bytes(4,will?6:2),u16(30),str('tt-'+newSecret().slice(0,18)),...(will?[str(this.room.topic),str(will)]:[]))))}catch{this.disconnect('MQTT接続要求に失敗')}};
   ws.onmessage=e=>{if(!current())return;try{this.lastRx=Date.now();this.feed(new Uint8Array(e.data))}catch(err){this.disconnect(err.message||'MQTT応答エラー')}};
   ws.onerror=()=>{if(current())this.disconnect('WebSocket接続エラー')};
   ws.onclose=e=>{if(current())this.disconnect('接続切断 ('+e.code+')')};
@@ -68,7 +84,14 @@ class Relay {
   clearTimeout(this.timeout);clearInterval(this.ping);
   if(this.socket){const ws=this.socket;this.socket=null;ws.onopen=ws.onmessage=ws.onerror=ws.onclose=null;try{ws.close()}catch{}}
  }
- close(){this.active=false;clearTimeout(this.timer);this.closeSocket();this.state='closed'}
+ close(packet){
+  this.active=false;clearTimeout(this.timer);
+  if(packet&&this.state==='ready'&&this.socket?.readyState===1){
+   // Queue the encrypted departure before DISCONNECT, which cancels the will.
+   try{this.socket.send(packet);this.socket.send(bytes(0xe0,0))}catch{}
+  }
+  this.closeSocket();this.state='closed'
+ }
 }
 
 export class RoomSync {
@@ -82,12 +105,16 @@ export class RoomSync {
   const status=this.connected?'共有中':info.some(r=>r.state==='connecting')?'接続中':'再接続待ち';
   this.onStatus?.(status,info);
  }
- async open(secret){
+ async open(secret,memberId=null){
   this.close();if(!validSecret(secret))throw Error('招待コードが不正です');
   const gen=this.generation;const material=Uint8Array.from(secret.match(/../g),x=>parseInt(x,16));
   const key=await crypto.subtle.importKey('raw',material,'AES-GCM',false,['encrypt','decrypt']);
   const hash=await crypto.subtle.digest('SHA-256',concat(enc.encode('tabletop-room-v1'),material));
+  // pagehide cannot wait for Web Crypto. Finish the departure packet before
+  // becoming visible on either BroadcastChannel or MQTT.
+  const goodbye=memberId?await encodeMessage(key,{id:newSecret(),from:memberId,type:'leave'}):null;
   if(gen!==this.generation)return;
+  this.goodbye=goodbye;this.memberId=memberId;
   this.secret=secret;this.key=key;this.topic='tabletop/v1/'+Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('');
   // Same-browser tabs can communicate locally, but this does not mark an
   // external MQTT connection as ready.
@@ -97,13 +124,10 @@ export class RoomSync {
  }
  async send(message){
   if(!this.key||!this.secret)return false;
-  const gen=this.generation,iv=crypto.getRandomValues(new Uint8Array(12));
-  const payload=await crypto.subtle.encrypt({name:'AES-GCM',iv},this.key,enc.encode(JSON.stringify(message)));
+  const gen=this.generation,wire=await encodeMessage(this.key,message);
   if(gen!==this.generation)return false;
-  const data=concat(iv,new Uint8Array(payload));let bin='';for(let i=0;i<data.length;i+=16384)bin+=String.fromCharCode(...data.subarray(i,i+16384));
-  const wire=btoa(bin);if(wire.length>800000)throw Error('共有データが大きすぎます');
   this.channel?.postMessage(wire);
-  const packet=frame(0x30,concat(str(this.topic),enc.encode(wire)));let sent=false;
+  const packet=publishPacket(this.topic,wire);let sent=false;
   for(const relay of this.relays)if(relay.publish(packet))sent=true;
   return sent;
  }
@@ -117,6 +141,11 @@ export class RoomSync {
   }catch{/* ignore unauthenticated data */}
  }
  close(){
-  this.generation++;for(const relay of this.relays)relay.close();this.relays=[];this.channel?.close();this.channel=null;this.connected=false;this.secret=null;this.key=null;this.seen.clear();
+  this.generation++;
+  const packet=this.goodbye?publishPacket(this.topic,this.goodbye):null;
+  if(this.goodbye)try{this.channel?.postMessage(this.goodbye)}catch{}
+  for(const relay of this.relays)relay.close(packet);
+  this.relays=[];this.channel?.close();this.channel=null;this.connected=false;
+  this.secret=null;this.key=null;this.goodbye=null;this.memberId=null;this.seen.clear();
  }
 }

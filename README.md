@@ -19,6 +19,9 @@
 
 ## 通信と制限（MVP）
 
+- 退出ボタンとページ離脱時は、入室時に暗号化した退出通知を接続終了前に送信します。退出した参加者のシートや立ち絵、仲間NPCは参加者一覧から外れます。再入室は別の参加IDで扱い、古い通知が後から届いても参加者を復活させません。
+- MQTTの切断通知が届いた場合は別経路で応答を確認し、応答がなければ約3秒で一覧から外します。通知自体が届かないときも、新版同士なら最後の受信から約19秒でタイムアウトする設計です。バックグラウンドで処理が止まった場合や旧版との混在時は遅れることがあります。
+
 - GitHub Pagesの静的ファイル + MQTT 3.1.1 over secure WebSocket (`wss://broker.emqx.io:8084/mqtt` と `wss://test.mosquitto.org:8081/mqtt`) を併用。2つの接続を並行して維持し、受信した重複メッセージは除外します。公開テスト用ブローカーなので、停止・制限・メッセージの取りこぼしがあり得ます。常設、本番用途や機密情報には向きません。
 - URLフラグメント中の乱数を共有鍵にして、メッセージはAES-GCMで暗号化します。招待URLを知っている参加者は閲覧・送信が可能です。KP権限・サーバー側の認証や公平性の保証なし。参加者間の信頼が前提です。個人情報・機密画像は扱わないでください。
 - 共有ログと画像は参加中の端末にのみ保持。遅れて参加した端末はオンラインの参加者から同期します。全員退出後は復元できません。キャラシ・ログはJSONエクスポートできます。
@@ -27,7 +30,7 @@
 
 ## ローカルテスト
 
-`python3 -m http.server 8080` で localhost:8080 を開くと動作確認可能（localhostはWeb Cryptoの安全なコンテキスト）。テスト: `node --test tests.mjs`。
+`python3 -m http.server 8080` で localhost:8080 を開くと動作確認可能（localhostはWeb Cryptoの安全なコンテキスト）。テスト: `node --test tests.mjs sync-tests.mjs portrait-tests.mjs`。
 
 ルール参照: [Call of Cthulhu 7th edition Quick-Start Rules](https://www.chaosium.com/cthulhu-quickstart/)。本ツールは独立した非公式ツールです。
 

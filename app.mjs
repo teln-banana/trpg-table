@@ -2,7 +2,8 @@ import {rollFormula,level,damageBonus} from './dice.mjs?v=rollchain1';
 import {derivedStats,applyDerived} from './sheet-stats.mjs?v=rollchain1';
 import {OCCUPATION_STATS,cleanOccupationStat,SKILL_SUGGESTIONS,initialSkillValue,skillBudget,cleanSkillPoints,recalcSkillPoints,activateSkillPoints,setSkillAllocation,mythosSkill,cleanSkillModifier,effectiveSkillValue,publicSkills} from './skill-points.mjs?v=skillpoints1';
 import {DiceRenderer} from './render-dice.mjs?v=f783d50';
-import {RoomSync,newSecret,validSecret} from './sync.mjs?v=relay2';
+import {RoomSync,newSecret,validSecret} from './sync.mjs?v=presence1';
+import {Presence,PULSE_MS} from './presence.mjs?v=presence1';
 import {HANDOUT_STYLES,MAX_HANDOUT_BODY,MAX_PORTRAIT,cleanPortrait,cleanScene} from './handouts.mjs?v=character2';
 import {NPC_VISIBILITY_KEYS,cleanVisibility,defaultVisibility,projectNPC,projectPlayer,publicCharacterFields,cleanPublicNPC,publicNPCVars,shareableLogs,npcRollIsPrivate} from './npc.mjs?v=skillpoints1';
 import {MAX_VARIANTS,cleanPortraitSet,editPortraitSet,sheetForSharing} from './portraits.mjs?v=portraits1';
@@ -16,6 +17,11 @@ let npcs=(Array.isArray(load('table-npcs-v1',[]))?load('table-npcs-v1',[]):[]).s
 let npcTimer=null,npcSequence=0;
 const pendingReveal=new Map();
 const renderer=new DiceRenderer($('dice-canvas')),effectRenderer=new DiceRenderer($('effect-canvas'));
+let pulseTimer=null,peerTimer=null,suspended=false;
+const presence=new Presence(peers,{
+ probe:id=>send('presence-check',{to:id}),
+ removed:()=>renderMembers()
+});
 const roomSync=new RoomSync({
  onMessage:receive,
  onStatus(status,info){
@@ -538,12 +544,17 @@ $('create-drawing').onclick=$('edit-drawing').onclick=drawingDialog;
 
 async function compressImage(f){if(!/^image\/(jpeg|png|webp|gif)$/.test(f.type)||f.size>15e6)throw Error('PNG・JPEG・WebP・GIF、15MB以下の画像を選択してください');const bmp=await createImageBitmap(f);const canvas=el('canvas'),ctx=canvas.getContext('2d');let size=1280;for(let attempt=0;attempt<6;attempt++){const sc=Math.min(1,size/Math.max(bmp.width,bmp.height));canvas.width=Math.max(1,Math.round(bmp.width*sc));canvas.height=Math.max(1,Math.round(bmp.height*sc));ctx.fillStyle='#151515';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bmp,0,0,canvas.width,canvas.height);const data=canvas.toDataURL('image/jpeg',.80-attempt*.07);if(data.length<340000){bmp.close();return data}size*=.8}bmp.close();throw Error('画像を小さくしてください')}
 $('share-image').onclick=$('replace-image').onclick=()=>$('image-file').click();$('image-file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;const url=await compressImage(f);setScene({kind:'image',url,name:f.name,ts:sceneStamp()});toast('画像を共有しました')}catch(err){toast(err.message)}finally{e.target.value=''}};$('clear-image').onclick=()=>setScene({kind:'image',url:'',name:'',ts:sceneStamp()});function updateZoom(){$('zoom-value').textContent=Math.round(zoom*100)+'%';$('scene-image').style.transform=`scale(${zoom})`;const card=$('scene-document').firstElementChild;if(card)card.style.zoom=String(zoom)}$('zoom-out').onclick=()=>{zoom=clamp(zoom-.25,.5,3);updateZoom()};$('zoom-in').onclick=()=>{zoom=clamp(zoom+.25,.5,3);updateZoom()};$('fullscreen-scene').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await $('scene').requestFullscreen()}catch{toast('全画面表示に対応していません')}};
-function send(type,payload){if(!room)return;roomSync.send({id:uid(),from:self,role,type,...payload}).catch(()=>toast('共有データの送信に失敗しました'))}
+function send(type,payload){if(!room||suspended)return;roomSync.send({id:uid(),from:self,role,type,presence:1,...payload}).catch(()=>toast('共有データの送信に失敗しました'))}
 function receive(m){
  if(!room||!m||m.from===self||typeof m.from!=='string'||m.from.length>90)return;
- const peer=peers.get(m.from)??{};peer.seen=Date.now();peer.role=m.role==='keeper'?'keeper':m.role==='player'?'player':peer.role??'player';
- if(m.type==='leave'){peers.delete(m.from);renderMembers();renderSheet();return}
- peers.set(m.from,peer);
+ const known=peers.has(m.from);
+ const peer=presence.receive(m);if(!peer)return;
+ peer.role=m.role==='keeper'?'keeper':m.role==='player'?'player':peer.role??'player';
+ if(m.type==='pulse'||m.type==='presence-check'){
+  if(m.type==='presence-check'&&m.to===self)send('pulse',{});
+  if(!known){renderMembers();send('request',{to:m.from})}
+  return
+ }
  if(m.type==='sheet'){
   peer.sheet=cleanSheet(m.sheet,false);
   if(m.sheet?.portrait){peer.portrait=cleanPortrait(m.sheet.portrait)}
@@ -571,7 +582,7 @@ function receive(m){
    peer.npcPortraits??=new Map();if(peer.npcPortraits.size>=48&&!peer.npcPortraits.has(m.npcId))peer.npcPortraits.delete(peer.npcPortraits.keys().next().value);
    if((peer.npcPortraits.get(m.npcId)?.rev??-1)>m.rev)return;peer.npcPortraits.set(m.npcId,{rev:m.rev,portrait:data});const n=peer.npcs?.get(m.npcId);if(n&&n.portraitRev===m.rev){n.portrait=data;if(view==='ally:'+m.from+':'+m.npcId)renderPortraitEditor()}
   }
- }else if(m.type==='request'){
+ }else if(m.type==='request'&&(!m.to||m.to===self)){
   publishSheet(true);publishNPCs(true);send('snapshot',{to:m.from,scene:role==='keeper'?sceneState:null,logs:shareableLogs(logs.filter(e=>!pendingReveal.has(e.id))),pending:shareableLogs(logs.filter(e=>pendingReveal.has(e.id)).reverse())});
  }else if(m.type==='snapshot'&&m.to===self){
   if(peer.role==='keeper'&&validScene(m.scene)&&m.scene.ts>sceneState.ts)setScene(m.scene,false);if(Array.isArray(m.logs))m.logs.filter(e=>!e?.private).slice(0,60).forEach(e=>addRoll(e,false));if(Array.isArray(m.pending))m.pending.filter(e=>!e?.private).slice(0,60).forEach(e=>addRoll(e,true));
@@ -587,12 +598,45 @@ function uiRoom(){
 }
 function storeRoomRole(){try{sessionStorage.setItem('table-room-role',JSON.stringify({room,role}))}catch{}}
 function restoredRole(secret){try{const r=JSON.parse(sessionStorage.getItem('table-room-role'));return r?.room===secret&&r.role==='keeper'?'keeper':'player'}catch{return 'player'}}
+function stopSharing(){
+ clearInterval(heartbeat);clearInterval(pulseTimer);clearInterval(peerTimer);
+ clearTimeout(npcTimer);clearTimeout(sheetSendTimer);
+ roomSync.close();
+}
+async function startSharing(){
+ const memberId=self=uid();
+ await roomSync.open(room,memberId);
+ if(!room||suspended||self!==memberId)return;
+ send('request',{});publishSheet(true);publishNPCs(true);
+ heartbeat=setInterval(()=>{publishSheet();publishNPCs()},20000);
+ pulseTimer=setInterval(()=>send('pulse',{}),PULSE_MS);
+ peerTimer=setInterval(()=>presence.tick(),500);
+}
 async function enter(secret,newRole='player'){
  if(!validSecret(secret))throw Error('招待URLまたは32桁の招待コードを確認してください');if(room)leave();
- role=newRole==='keeper'?'keeper':'player';$('secret-roll').checked=false;room=secret;storeRoomRole();peers.clear();view='self';logs=[];renderLog();clearTable();sceneState={url:'',name:'',ts:0};history.replaceState(null,'',roomURL());uiRoom();await roomSync.open(secret);send('request',{});publishSheet(true);publishNPCs(true);
- clearInterval(heartbeat);heartbeat=setInterval(()=>{publishSheet();publishNPCs();for(const [k,p] of peers)if(Date.now()-p.seen>75000)peers.delete(k);renderMembers()},20000);renderSheet()
+ role=newRole==='keeper'?'keeper':'player';$('secret-roll').checked=false;room=secret;storeRoomRole();
+ presence.reset();view='self';logs=[];clearTable();sceneState={url:'',name:'',ts:0};
+ history.replaceState(null,'',roomURL());uiRoom();await startSharing();
 }
-function leave(){if(room)send('leave',{});roomSync.close();clearInterval(heartbeat);clearTimeout(npcTimer);clearTimeout(sheetSendTimer);room='';try{sessionStorage.removeItem('table-room-role')}catch{};peers.clear();view='self';logs=[];clearTable();renderLog();sceneState={url:'',name:'',ts:0};history.replaceState(null,'',location.pathname+location.search);uiRoom();toast('ルームから退出しました')}
+function leave(){
+ stopSharing();room='';suspended=false;
+ try{sessionStorage.removeItem('table-room-role')}catch{}
+ presence.reset();view='self';logs=[];clearTable();sceneState={url:'',name:'',ts:0};
+ history.replaceState(null,'',location.pathname+location.search);uiRoom();toast('ルームから退出しました')
+}
+// Do not leave on visibilitychange: switching apps or tabs is not an exit.
+window.addEventListener('pagehide',()=>{
+ if(!room||suspended)return;
+ suspended=true;stopSharing()
+});
+window.addEventListener('pageshow',()=>{
+ if(!suspended||!room)return;
+ suspended=false;presence.reset();view='self';uiRoom();
+ startSharing().catch(err=>toast(err.message))
+});
+document.addEventListener('visibilitychange',()=>{
+ if(room&&!suspended&&!document.hidden){send('pulse',{});publishSheet();publishNPCs()}
+});
 $('role-select').onchange=e=>{if(room)return;role=e.target.value==='keeper'?'keeper':'player';save('table-role-offline',role);$('secret-roll').checked=false;if(role==='player'&&view.startsWith('npc:'))view='self';renderMembers();renderSheet();renderScene()};
 
 $('create-room').onclick=()=>{openDialog('ルームを作成','作成',()=>{$('dialog-content').append(el('p','notice','作成者はKP、招待された参加者はPLになります。招待URLを知っている人が参加できます。2つの公開MQTTテストサーバーへ接続します。セッションは保存されず、接続が切れることがあります。個人情報を入れず、信頼できる人と使ってください。'));return()=>enter(newSecret(),'keeper')})};$('join-room').onclick=()=>{openDialog('ルームに参加','参加',()=>{const code=field('招待URLまたは招待コード','','text','https://…/#room=…');$('dialog-content').append(el('p','notice','招待URLは第三者に公開しないでください。'));return()=>{const s=code.value.trim(),secret=s.includes('#room=')?s.split('#room=')[1]:s;return enter(secret)}})};$('leave-room').onclick=leave;$('copy-room').onclick=async()=>{try{await navigator.clipboard.writeText(roomURL());toast('招待URLをコピーしました')}catch{openDialog('招待URL','閉じる',()=>{const i=field('このURLを共有',roomURL());i.readOnly=true;i.select();return()=>{}})}};
