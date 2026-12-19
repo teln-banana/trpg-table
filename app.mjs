@@ -3,11 +3,12 @@ import {DiceRenderer} from './render-dice.mjs?v=f783d50';
 import {RoomSync,newSecret,validSecret} from './sync.mjs?v=relay2';
 import {HANDOUT_STYLES,MAX_HANDOUT_BODY,MAX_PORTRAIT,cleanPortrait,cleanScene} from './handouts.mjs?v=character2';
 import {NPC_VISIBILITY_KEYS,cleanVisibility,defaultVisibility,projectNPC,projectPlayer,publicCharacterFields,cleanPublicNPC,publicNPCVars,shareableLogs,npcRollIsPrivate} from './npc.mjs?v=character2';
+import {MAX_VARIANTS,cleanPortraitSet,editPortraitSet,sheetForSharing} from './portraits.mjs?v=portraits1';
 import {vectorSVG,createDrawingEditor} from './drawing.mjs?v=keeper1';
-const $=id=>document.getElementById(id), el=(name,cls,text)=>{const x=document.createElement(name);if(cls)x.className=cls;if(text!==undefined)x.textContent=text;return x};const clamp=(v,min,max)=>Math.min(max,Math.max(min,Number(v)||0));const txt=(x,n=80)=>typeof x==='string'?x.slice(0,n):'';const button=(text,cls,fn)=>{const b=el('button',cls,text);b.type='button';b.addEventListener('click',fn);return b};const uid=()=>crypto.randomUUID();const load=(k,fallback)=>{try{return JSON.parse(localStorage.getItem(k))??fallback}catch{return fallback}};const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+const $=id=>document.getElementById(id), el=(name,cls,text)=>{const x=document.createElement(name);if(cls)x.className=cls;if(text!==undefined)x.textContent=text;return x};const clamp=(v,min,max)=>Math.min(max,Math.max(min,Number(v)||0));const txt=(x,n=80)=>typeof x==='string'?x.slice(0,n):'';const button=(text,cls,fn)=>{const b=el('button',cls,text);b.type='button';b.addEventListener('click',fn);return b};const uid=()=>crypto.randomUUID();const load=(k,fallback)=>{try{return JSON.parse(localStorage.getItem(k))??fallback}catch{return fallback}};const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
 const statNames={STR:'筋力',CON:'体力',POW:'精神力',DEX:'敏捷性',APP:'外見',SIZ:'体格',INT:'知性',EDU:'教育',LUCK:'幸運'};
-const defaults=()=>({name:'探索者',portrait:'',portraitRev:0,edition:'7',stats:{STR:50,CON:60,POW:65,DEX:70,APP:55,SIZ:65,INT:75,EDU:70,LUCK:60},hp:12,hpMax:12,san:65,sanMax:99,mp:13,mpMax:13,skills:[{name:'目星',value:75},{name:'聞き耳',value:60},{name:'図書館',value:70},{name:'心理学',value:50},{name:'回避',value:35},{name:'近接戦闘',value:25},{name:'説得',value:45},{name:'鍵開け',value:30},{name:'応急手当',value:30},{name:'オカルト',value:55}],custom:[]});
-function cleanSheet(v){const base=defaults();if(!v||typeof v!=='object')return base;const o={...base,name:txt(v.name,40)||'探索者',edition:v.edition==='6'?'6':'7',portrait:cleanPortrait(v.portrait),portraitRev:Number.isSafeInteger(v.portraitRev)&&v.portraitRev>=0?v.portraitRev:0,stats:{},skills:[],custom:[]};for(const k of Object.keys(statNames))o.stats[k]=clamp(v.stats?.[k]??base.stats[k],0,999);for(const k of ['hp','hpMax','san','sanMax','mp','mpMax'])o[k]=clamp(v[k]??base[k],0,999);o.skills=(Array.isArray(v.skills)?v.skills:base.skills).slice(0,100).filter(x=>x&&typeof x.name==='string').map(x=>({name:txt(x.name,40),value:clamp(x.value,0,100)}));o.custom=(Array.isArray(v.custom)?v.custom:[]).slice(0,50).filter(x=>x&&x.name&&x.formula).map(x=>({id:txt(x.id,70)||uid(),name:txt(x.name,50),formula:txt(x.formula,180),success:txt(x.success,180),failure:txt(x.failure,180)}));return o}
+const defaults=()=>({name:'探索者',portrait:'',portraitRev:0,portraitVariants:[],portraitSelected:'',edition:'7',stats:{STR:50,CON:60,POW:65,DEX:70,APP:55,SIZ:65,INT:75,EDU:70,LUCK:60},hp:12,hpMax:12,san:65,sanMax:99,mp:13,mpMax:13,skills:[{name:'目星',value:75},{name:'聞き耳',value:60},{name:'図書館',value:70},{name:'心理学',value:50},{name:'回避',value:35},{name:'近接戦闘',value:25},{name:'説得',value:45},{name:'鍵開け',value:30},{name:'応急手当',value:30},{name:'オカルト',value:55}],custom:[]});
+function cleanSheet(v,local=true){const base=defaults();if(!v||typeof v!=='object')return base;const o={...base,name:txt(v.name,40)||'探索者',edition:v.edition==='6'?'6':'7',portrait:cleanPortrait(v.portrait),portraitRev:Number.isSafeInteger(v.portraitRev)&&v.portraitRev>=0?v.portraitRev:0,stats:{},skills:[],custom:[]};for(const k of Object.keys(statNames))o.stats[k]=clamp(v.stats?.[k]??base.stats[k],0,999);for(const k of ['hp','hpMax','san','sanMax','mp','mpMax'])o[k]=clamp(v[k]??base[k],0,999);o.skills=(Array.isArray(v.skills)?v.skills:base.skills).slice(0,100).filter(x=>x&&typeof x.name==='string').map(x=>({name:txt(x.name,40),value:clamp(x.value,0,100)}));o.custom=(Array.isArray(v.custom)?v.custom:[]).slice(0,50).filter(x=>x&&x.name&&x.formula).map(x=>({id:txt(x.id,70)||uid(),name:txt(x.name,50),formula:txt(x.formula,180),success:txt(x.success,180),failure:txt(x.failure,180)}));if(local)Object.assign(o,cleanPortraitSet(v));else{delete o.portraitVariants;delete o.portraitSelected}return o}
 let sheet=cleanSheet(load('table-sheet-v1',defaults())),self=uid(),room='',peers=new Map(),view='self',logs=[],sceneState={url:'',name:'',ts:0},zoom=1,latest=null,rollTimer=null,queue=[],animating=false,dialogHandler=null,sheetSendTimer=null,heartbeat=null;let role=load('table-role-offline','player')==='keeper'?'keeper':'player';
 let npcs=(Array.isArray(load('table-npcs-v1',[]))?load('table-npcs-v1',[]):[]).slice(0,24).filter(n=>n&&typeof n.id==='string'&&/^[a-zA-Z0-9_-]{1,70}$/.test(n.id)).map(n=>({id:n.id,ally:n.ally===true,visibility:cleanVisibility(n.visibility),sheet:cleanSheet(n.sheet)}));
 let npcTimer=null,npcSequence=0;
@@ -24,9 +25,9 @@ const roomSync=new RoomSync({
 function vars(s=sheet){const v={...s.stats,HP:s.hp,SAN:s.san,MP:s.mp,DB:damageBonus(s.edition,s.stats.STR,s.stats.SIZ),IDE:s.edition==='6'?s.stats.INT*5:s.stats.INT};for(const sk of s.skills)if(!Object.hasOwn(v,sk.name))v[sk.name]=sk.value;return v}
 function presetsFor(s){const list=[{name:'目星',formula:'1D100<=目星'},{name:'聞き耳',formula:'1D100<=聞き耳'},{name:'図書館',formula:'1D100<=図書館'},{name:'SANチェック',formula:'1D100<=SAN'},{name:'幸運',formula:'1D100<=LUCK'}];if(s.edition==='6')list.push({name:'キック',formula:'1D100<=キック',success:'1D6+DB'},{name:'こぶし',formula:'1D100<=こぶし',success:'1D3+DB'});else list.push({name:'格闘',formula:'1D100<=近接戦闘',success:'1D3+DB'});return [...list.map((p,i)=>({...p,id:'base-'+i})),...(s.custom??[])]}
 function publishSheet(withPortrait=false){
- const {portrait,...data}=sheet;
+ const data=sheetForSharing(sheet);
  send('sheet',{sheet:data,portraitRev:sheet.portraitRev});
- if(withPortrait)send('portrait',{portrait,rev:sheet.portraitRev});
+ if(withPortrait)send('portrait',{portrait:sheet.portrait,rev:sheet.portraitRev});
 }
 function actorFor(id=view){
  if(id==='self')return {id,s:sheet,editable:true,rollable:true};
@@ -56,23 +57,35 @@ function showCharacterHandout(){
  setScene({kind:'npc',npc:data,ts:sceneStamp()});toast('公開項目を資料として表示しました');
 }
 
-function saveNPCs(){try{localStorage.setItem('table-npcs-v1',JSON.stringify(npcs))}catch{toast('NPCの保存容量が不足しています。JSON保存を利用してください。')}}
+function saveNPCs(){if(save('table-npcs-v1',npcs))return true;toast('NPCの保存容量が不足しています。JSON保存を利用してください。');return false}
 function publishNPCs(withPortrait=false){
  if(role!=='keeper')return;
  const allies=npcs.filter(n=>n.ally).map(n=>projectNPC(n,false));
  send('npc-list',{npcs:allies,sequence:++npcSequence});
  if(withPortrait)for(const n of npcs.filter(n=>n.ally)){const data=projectNPC(n,true);if(data?.portrait)send('npc-portrait',{npcId:n.id,rev:data.portraitRev,portrait:data.portrait})}
 }
-function persistActor(a=actor(),withPortrait=false){
- if(!a.editable||(a.npc&&(!npcs.includes(a.npc)||role!=='keeper')))return;
+function editableActor(a){return !!(a?.editable&&(a.npc?npcs.includes(a.npc)&&role==='keeper':a.s===sheet))}
+function persistActor(a=actor(),withPortrait=false,{requireSave=false}={}){
+ if(!editableActor(a))return false;
+ const saved=a.npc?saveNPCs():save('table-sheet-v1',sheet);
+ if(!saved&&!a.npc)toast('キャラシの保存容量が不足しています。JSON保存を利用してください。');
+ if(!saved&&requireSave)return false;
  refreshCharacterHandout(a);
- if(a.npc){saveNPCs();clearTimeout(npcTimer);npcTimer=setTimeout(()=>publishNPCs(),200);if(withPortrait)publishNPCs(true)}
- else{save('table-sheet-v1',sheet);clearTimeout(sheetSendTimer);sheetSendTimer=setTimeout(()=>publishSheet(),250);if(withPortrait)publishSheet(true)}
+ if(a.npc){clearTimeout(npcTimer);npcTimer=setTimeout(()=>publishNPCs(),200);if(withPortrait)publishNPCs(true)}
+ else{clearTimeout(sheetSendTimer);sheetSendTimer=setTimeout(()=>publishSheet(),250);if(withPortrait)publishSheet(true)}
  if(view===a.id)$('db').textContent=actorVars(a).DB??'非公開';
- renderPortraitGallery();
+ renderPortraitGallery();return true;
 }
 function currentPortrait(){return actor().s.portrait??''}
-function renderPortraitEditor(){const a=actor(),portrait=a.s.portrait??'',editable=a.editable;const image=$('portrait-image');$('portrait-preview').hidden=!portrait;$('add-portrait').hidden=!editable;$('add-portrait').textContent=portrait?'立ち絵を変更':'＋ 立ち絵';$('remove-portrait').hidden=!editable||!portrait;if(portrait)image.src=portrait;else image.removeAttribute('src')}
+function renderPortraitEditor(){
+ const a=actor(),portrait=a.s.portrait??'',editable=a.editable,variants=editable?(a.s.portraitVariants??[]):[],active=variants.find(x=>x.id===a.s.portraitSelected),image=$('portrait-image');
+ $('portrait-preview').hidden=!portrait;if(portrait)image.src=portrait;else image.removeAttribute('src');
+ const select=$('portrait-select');$('portrait-switcher').hidden=!editable||!variants.length;select.replaceChildren(...variants.map(v=>new Option(v.name,v.id)));select.value=active?.id??'';
+ $('portrait-count').textContent=variants.length+' / '+MAX_VARIANTS;
+ $('add-portrait').hidden=!editable;$('add-portrait').textContent=portrait?'画像を変更':'＋ 立ち絵';
+ $('add-portrait-variant').hidden=!editable||!variants.length;$('add-portrait-variant').disabled=variants.length>=MAX_VARIANTS;
+ $('rename-portrait').hidden=!editable||!active;$('remove-portrait').hidden=!editable||!active;
+}
 function openPortrait(name,data){if(!data)return;openDialog(name+' の立ち絵','閉じる',()=>{const img=el('img','portrait-large');img.src=data;img.alt=name+'の立ち絵';$('dialog-content').append(img);return()=>{}})}
 function renderPortraitGallery(){
  const gallery=$('portrait-gallery'),items=[{id:'self',name:sheet.name||'探索者',portrait:sheet.portrait,rev:sheet.portraitRev},...Array.from(peers,([id,p])=>({id,name:p.sheet?.name||'探索者',portrait:p.portrait,rev:p.portraitRev})),...((role==='keeper'?npcs.filter(n=>n.ally).map(n=>({...projectNPC(n,true),rev:n.sheet.portraitRev})):[])),...Array.from(peers).flatMap(([id,p])=>Array.from(p.npcs??[],([npcId,n])=>({...n,id:id+':'+npcId,rev:n.portraitRev})))].filter(x=>x.portrait);
@@ -80,9 +93,15 @@ function renderPortraitGallery(){
  const fingerprint=JSON.stringify(items.map(x=>[x.id,x.name,x.rev,x.portrait.length]));if(gallery.dataset.fingerprint===fingerprint)return;gallery.dataset.fingerprint=fingerprint;
  gallery.replaceChildren();gallery.hidden=!items.length;for(const p of items){const tile=button('','',()=>openPortrait(p.name,p.portrait));tile.title=p.name+'の立ち絵を拡大';const img=el('img');img.alt='';img.src=p.portrait;tile.append(img,el('span','',p.name));gallery.append(tile)}
 }
-function updatePortrait(data,a=actor()){
- if(!a.editable)return;a.s.portrait=cleanPortrait(data);a.s.portraitRev=Math.max(Date.now(),a.s.portraitRev+1);
- persistActor(a,true);renderPortraitEditor();renderPortraitGallery();
+function commitPortrait(a,action){
+ if(!editableActor(a))throw Error('このキャラクターの立ち絵を変更できません');
+ const before={portrait:a.s.portrait,portraitVariants:a.s.portraitVariants,portraitSelected:a.s.portraitSelected,portraitRev:a.s.portraitRev};
+ const next=editPortraitSet(a.s,action);Object.assign(a.s,next);
+ // An upload may exceed browser storage limits. Do not share an unsaved edit.
+ if(!persistActor(a,next.portraitRev!==before.portraitRev,{requireSave:true})){
+  Object.assign(a.s,before);if(view===a.id)renderPortraitEditor();throw Error('保存容量が不足しています。不要な差分を削除するか、画像を小さくしてください。');
+ }
+ if(view===a.id)renderPortraitEditor();renderPortraitGallery();return next;
 }
 async function compressPortrait(f){
  if(!/^image\/(jpeg|png|webp|gif)$/.test(f.type)||f.size>15e6)throw Error('PNG・JPEG・WebP・GIF、15MB以下の画像を選択してください');
@@ -94,10 +113,36 @@ async function compressPortrait(f){
   const data=canvas.toDataURL('image/webp',Math.max(.56,.88-attempt*.045));if(data.length<=MAX_PORTRAIT&&cleanPortrait(data))return data;size*=.8;
  }throw Error('画像を小さくしてください')}finally{bmp.close()}
 }
-$('add-portrait').onclick=()=>$('portrait-file').click();
+let portraitUpload=null;
+function choosePortraitFile(mode){
+ const a=actor();if(!editableActor(a))return;
+ if(mode==='add'&&(a.s.portraitVariants??[]).length>=MAX_VARIANTS){toast('立ち絵の上限は'+MAX_VARIANTS+'枚です');return}
+ portraitUpload={actor:a,mode,selected:a.s.portraitSelected};$('portrait-file').click();
+}
+$('add-portrait').onclick=()=>choosePortraitFile(currentPortrait()?'replace':'add');
+$('add-portrait-variant').onclick=()=>choosePortraitFile('add');
 $('portrait-preview').onclick=()=>openPortrait(actor().s.name,currentPortrait());
-$('remove-portrait').onclick=()=>{if(actor().editable)updatePortrait('')};
-$('portrait-file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;const a=actor();const data=await compressPortrait(f);updatePortrait(data,a);toast('立ち絵を登録しました')}catch(err){toast(err.message)}finally{e.target.value=''}};
+$('portrait-select').onchange=e=>{try{commitPortrait(actor(),{type:'select',id:e.target.value})}catch(err){toast(err.message);renderPortraitEditor()}};
+$('rename-portrait').onclick=()=>{
+ const a=actor(),active=a.s.portraitVariants?.find(v=>v.id===a.s.portraitSelected);if(!a.editable||!active)return;
+ openDialog('立ち絵の名前を変更','保存',()=>{const input=field('差分の名前',active.name);input.maxLength=32;return()=>{
+  if(a.s.portraitSelected!==active.id)throw Error('選択中の立ち絵が変更されました');commitPortrait(a,{type:'rename',name:input.value})
+ }});
+};
+$('remove-portrait').onclick=()=>{
+ const a=actor(),active=a.s.portraitVariants?.find(v=>v.id===a.s.portraitSelected);if(!a.editable||!active)return;
+ if(!confirm('立ち絵「'+active.name+'」を削除しますか？'))return;
+ try{commitPortrait(a,{type:'remove'});toast('立ち絵を削除しました')}catch(err){toast(err.message)}
+};
+$('portrait-file').onchange=async e=>{
+ const pending=portraitUpload;portraitUpload=null;
+ try{const f=e.target.files[0];if(!f||!pending)return;
+  const data=await compressPortrait(f),a=pending.actor;
+  if(pending.mode==='replace'&&a.s.portraitSelected!==pending.selected)throw Error('選択中の立ち絵が変更されました。もう一度画像を選択してください');
+  commitPortrait(a,pending.mode==='replace'?{type:'replace',data}:{type:'add',id:uid(),data});
+  toast(pending.mode==='replace'?'立ち絵を変更しました':'立ち絵を登録しました');
+ }catch(err){toast(err.message)}finally{e.target.value=''}
+};
 function toast(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>$('toast').hidden=true,3800)}
 function number(value,min,max,onChange,label){const x=el('input');x.type='number';x.min=min;x.max=max;x.value=value;x.setAttribute('aria-label',label);x.onchange=()=>{x.value=clamp(x.value,min,max);onChange(Number(x.value))};return x}
 function renderSheet(){
@@ -203,7 +248,7 @@ function nextRoll(){if(animating||!queue.length)return;const e=queue.shift();con
 function clearTable(){clearTimeout(rollTimer);queue=[];animating=false;latest=null;renderer.clear();$('dice-empty').hidden=false;$('roll-overlay').hidden=true}
 function renderLog(){const root=$('logs');root.replaceChildren();if(!logs.length){root.append(el('p','hint','まだロールされていません。'));return}for(const e of logs){const box=el('div','log-entry'),left=el('div'),right=el('div');const line=el('div','log-person');line.append(el('span','time',new Date(e.at).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})),document.createTextNode(e.player+(e.private?' 🔒 KPのみ':'')));left.append(line,el('div','log-title',e.name),el('div','log-formula',e.formula));right.append(el('div','log-number',String(e.total)),el('div',`log-level ${e.success===false?'result-bad':'result-good'}`,e.status));box.append(left,right);box.title=e.rolls.map(r=>`D${r.sides}: ${r.value}`).join(', ');root.append(box)}}
 $('roll-form').onsubmit=e=>{e.preventDefault();perform($('action-name').value,$('formula').value)};$('clear-formula').onclick=()=>{$('formula').value='';$('action-name').value='';$('formula-error').textContent='';$('formula').focus()};$('clear-table').onclick=()=>{const wasPrivate=latest?.private;clearTable();if(!wasPrivate)send('table-clear',{})};for(const n of [4,6,8,10,12,20,100])$('quick-dice').append(button('D'+n,'',()=>{$('formula').value='1D'+n;perform($('action-name').value,'1D'+n)}));
-function download(name,obj){const blob=new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}$('export-sheet').onclick=()=>{const a=actor();if(a.editable)download('character.json',a.s)};$('export-log').onclick=()=>download('table-log.json',logs);$('import-sheet').onclick=()=>$('sheet-file').click();$('sheet-file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>500000)throw Error('キャラシが大きすぎます');const a=actor();if(!a.editable)return;const oldRev=a.s.portraitRev;const next=cleanSheet(JSON.parse(await f.text()));next.portraitRev=Math.max(Date.now(),oldRev+1);Object.assign(a.s,next);persistActor(a,true);renderMembers();renderSheet();renderPresets();renderPortraitGallery();toast('読み込みました')}catch(err){toast('読み込み失敗: '+err.message)}finally{e.target.value=''}};
+function download(name,obj){const blob=new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}$('export-sheet').onclick=()=>{const a=actor();if(a.editable)download('character.json',a.s)};$('export-log').onclick=()=>download('table-log.json',logs);$('import-sheet').onclick=()=>$('sheet-file').click();$('sheet-file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>2500000)throw Error('キャラシが大きすぎます');const a=actor();if(!a.editable)return;const oldRev=a.s.portraitRev;const next=cleanSheet(JSON.parse(await f.text()));next.portraitRev=Math.max(Date.now(),oldRev+1);const previous={...a.s};Object.assign(a.s,next);if(!persistActor(a,true,{requireSave:true})){Object.assign(a.s,previous);throw Error('保存容量が不足しています')}renderMembers();renderSheet();renderPresets();renderPortraitGallery();toast('読み込みました')}catch(err){toast('読み込み失敗: '+err.message)}finally{e.target.value=''}};
 function renderHandout(container,data){
  const card=el('article','handout-card handout-'+data.template);
  if(data.title.trim())card.append(el('h3','',data.title));
@@ -297,7 +342,7 @@ function receive(m){
  if(m.type==='leave'){peers.delete(m.from);renderMembers();renderSheet();return}
  peers.set(m.from,peer);
  if(m.type==='sheet'){
-  peer.sheet=cleanSheet(m.sheet);
+  peer.sheet=cleanSheet(m.sheet,false);
   if(m.sheet?.portrait){peer.portrait=cleanPortrait(m.sheet.portrait)}
   if(Number.isSafeInteger(m.portraitRev)&&m.portraitRev>=0&&m.portraitRev!==(peer.portraitRev??0)&&Date.now()-(peer.portraitRequested??0)>5000){
    peer.portraitRequested=Date.now();send('portrait-request',{to:m.from});
@@ -321,7 +366,7 @@ function receive(m){
  }else if(m.type==='npc-portrait'&&peer.role==='keeper'){
   const data=cleanPortrait(m.portrait);if(data&&typeof m.npcId==='string'&&/^[a-zA-Z0-9_-]{1,70}$/.test(m.npcId)&&Number.isSafeInteger(m.rev)&&m.rev>=0){
    peer.npcPortraits??=new Map();if(peer.npcPortraits.size>=48&&!peer.npcPortraits.has(m.npcId))peer.npcPortraits.delete(peer.npcPortraits.keys().next().value);
-   peer.npcPortraits.set(m.npcId,{rev:m.rev,portrait:data});const n=peer.npcs?.get(m.npcId);if(n&&n.portraitRev===m.rev){n.portrait=data;if(view==='ally:'+m.from+':'+m.npcId)renderPortraitEditor()}
+   if((peer.npcPortraits.get(m.npcId)?.rev??-1)>m.rev)return;peer.npcPortraits.set(m.npcId,{rev:m.rev,portrait:data});const n=peer.npcs?.get(m.npcId);if(n&&n.portraitRev===m.rev){n.portrait=data;if(view==='ally:'+m.from+':'+m.npcId)renderPortraitEditor()}
   }
  }else if(m.type==='request'){
   publishSheet(true);publishNPCs(true);send('snapshot',{to:m.from,scene:role==='keeper'?sceneState:null,logs:shareableLogs(logs)});

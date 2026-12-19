@@ -67,3 +67,8 @@
 .ref-skill-row{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0;border-bottom:1px solid #414044;padding:2px 0;font-size:12px}.ref-skill-row span{overflow-wrap:anywhere}.ref-skill-row b{flex-shrink:0;color:#e4d7b9;font-variant-numeric:tabular-nums}
 .ref-no-stats{padding:10px 5px;color:var(--muted);font-size:12px;margin:0}
 @media(max-width:760px){.ref-main.has-portrait{grid-template-columns:minmax(65px,27%) minmax(0,1fr);gap:8px}.ref-main{padding:9px}.ref-nameplate{padding:9px 12px}.ref-portrait{position:static}.character-reference .ref-portrait img{min-height:80px;max-height:200px}.ref-stat-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,75px),1fr))}.ref-stat-label small{font-size:9px}.ref-vital-value b{font-size:19px}.ref-vital-value span{font-size:10px}}
+
+/* Local portrait variations — only the selected picture is shared. */
+.portrait-switcher{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:7px;align-items:center;width:100%;margin:2px 0 4px;font-size:12px}
+.portrait-switcher label{color:#c6b99f;white-space:nowrap}.portrait-switcher select{height:29px;padding:3px 6px;border-color:#696054;color:#f1ddbd;font-size:12px}
+.portrait-switcher .hint{font-size:10px;font-variant-numeric:tabular-nums;white-space:nowrap}
