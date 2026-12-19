@@ -1,6 +1,6 @@
 import {rollFormula,level,damageBonus} from './dice.mjs';
 import {DiceRenderer} from './render-dice.mjs?v=f783d50';
-import {RoomSync,newSecret,validSecret} from './sync.mjs';
+import {RoomSync,newSecret,validSecret} from './sync.mjs?v=relay2';
 import {HANDOUT_STYLES,MAX_HANDOUT_BODY,MAX_PORTRAIT,cleanPortrait,cleanScene} from './handouts.mjs?v=keeper1';
 import {NPC_VISIBILITY_KEYS,cleanVisibility,defaultVisibility,projectNPC,cleanPublicNPC,publicNPCVars,shareableLogs,npcRollIsPrivate} from './npc.mjs?v=keeper1';
 import {vectorSVG,createDrawingEditor} from './drawing.mjs?v=keeper1';
@@ -12,7 +12,15 @@ let sheet=cleanSheet(load('table-sheet-v1',defaults())),self=uid(),room='',peers
 let npcs=(Array.isArray(load('table-npcs-v1',[]))?load('table-npcs-v1',[]):[]).slice(0,24).filter(n=>n&&typeof n.id==='string'&&/^[a-zA-Z0-9_-]{1,70}$/.test(n.id)).map(n=>({id:n.id,ally:n.ally===true,visibility:cleanVisibility(n.visibility),sheet:cleanSheet(n.sheet)}));
 let npcTimer=null,npcSequence=0;
 const renderer=new DiceRenderer($('dice-canvas'));
-const roomSync=new RoomSync({onMessage:receive,onStatus(status){$('connection').lastChild.textContent=' '+status;$('connection').classList.toggle('online',status==='共有中');if(status==='共有中'){send('request',{});publishSheet(true);publishNPCs(true);}}});
+const roomSync=new RoomSync({
+ onMessage:receive,
+ onStatus(status,info){
+  const c=$('connection'),ready=info.filter(r=>r.state==='ready').map(r=>r.name),describe=r=>r.name+'：'+(r.state==='ready'?'接続済み':r.state==='connecting'?'接続中':r.reason||'再接続待ち');
+  c.lastChild.textContent=' '+status+(ready.length?'（'+ready.join(' / ')+'）':'');c.classList.toggle('online',status==='共有中');
+  const detail=info.map(describe).join(' ／ ')+(ready.length?'':' ／ 別端末との通信はまだできません。');c.title=detail;c.setAttribute('aria-label',status+'。'+detail);
+ },
+ onReady(){send('request',{});publishSheet(true);publishNPCs(true);}
+});
 function vars(s=sheet){const v={...s.stats,HP:s.hp,SAN:s.san,MP:s.mp,DB:damageBonus(s.edition,s.stats.STR,s.stats.SIZ),IDE:s.edition==='6'?s.stats.INT*5:s.stats.INT};for(const sk of s.skills)if(!Object.hasOwn(v,sk.name))v[sk.name]=sk.value;return v}
 function presetsFor(s){const list=[{name:'目星',formula:'1D100<=目星'},{name:'聞き耳',formula:'1D100<=聞き耳'},{name:'図書館',formula:'1D100<=図書館'},{name:'SANチェック',formula:'1D100<=SAN'},{name:'幸運',formula:'1D100<=LUCK'}];if(s.edition==='6')list.push({name:'キック',formula:'1D100<=キック',success:'1D6+DB'},{name:'こぶし',formula:'1D100<=こぶし',success:'1D3+DB'});else list.push({name:'格闘',formula:'1D100<=近接戦闘',success:'1D3+DB'});return [...list.map((p,i)=>({...p,id:'base-'+i})),...(s.custom??[])]}
 function publishSheet(withPortrait=false){
@@ -282,7 +290,7 @@ function receive(m){
 function roomURL(){const u=new URL(location.href);u.hash='room='+room;return u.href}
 function uiRoom(){
  const active=!!room;$('create-room').hidden=active;$('join-room').hidden=active;$('copy-room').hidden=!active;$('leave-room').hidden=!active;$('role-select').value=role;$('role-select').disabled=active;$('role-select').title=active?'ルーム作成者はKP、招待参加者はPL':'オフラインでKP用NPCを準備できます';
- $('room-label').textContent=active?'ルーム：'+room.slice(0,8):'';$('connection').lastChild.textContent=active?' 接続中':' オフライン';$('connection').classList.remove('online');renderMembers();renderSheet();renderScene()
+ $('room-label').textContent=active?'ルーム：'+room.slice(0,8):'';$('connection').lastChild.textContent=active?' 接続中':' オフライン';$('connection').classList.remove('online');$('connection').title='';$('connection').removeAttribute('aria-label');renderMembers();renderSheet();renderScene()
 }
 function storeRoomRole(){try{sessionStorage.setItem('table-room-role',JSON.stringify({room,role}))}catch{}}
 function restoredRole(secret){try{const r=JSON.parse(sessionStorage.getItem('table-room-role'));return r?.room===secret&&r.role==='keeper'?'keeper':'player'}catch{return 'player'}}
@@ -294,5 +302,5 @@ async function enter(secret,newRole='player'){
 function leave(){if(room)send('leave',{});roomSync.close();clearInterval(heartbeat);clearTimeout(npcTimer);clearTimeout(sheetSendTimer);room='';try{sessionStorage.removeItem('table-room-role')}catch{};peers.clear();view='self';logs=[];clearTable();renderLog();sceneState={url:'',name:'',ts:0};history.replaceState(null,'',location.pathname+location.search);uiRoom();toast('ルームから退出しました')}
 $('role-select').onchange=e=>{if(room)return;role=e.target.value==='keeper'?'keeper':'player';save('table-role-offline',role);$('secret-roll').checked=false;if(role==='player'&&view.startsWith('npc:'))view='self';renderMembers();renderSheet();renderScene()};
 
-$('create-room').onclick=()=>{openDialog('ルームを作成','作成',()=>{$('dialog-content').append(el('p','notice','作成者はKP、招待された参加者はPLになります。招待URLを知っている人が参加できます。公開MQTTテストサーバーを使用します。セッションは保存されず、接続が切れることがあります。個人情報を入れず、信頼できる人と使ってください。'));return()=>enter(newSecret(),'keeper')})};$('join-room').onclick=()=>{openDialog('ルームに参加','参加',()=>{const code=field('招待URLまたは招待コード','','text','https://…/#room=…');$('dialog-content').append(el('p','notice','招待URLは第三者に公開しないでください。'));return()=>{const s=code.value.trim(),secret=s.includes('#room=')?s.split('#room=')[1]:s;return enter(secret)}})};$('leave-room').onclick=leave;$('copy-room').onclick=async()=>{try{await navigator.clipboard.writeText(roomURL());toast('招待URLをコピーしました')}catch{openDialog('招待URL','閉じる',()=>{const i=field('このURLを共有',roomURL());i.readOnly=true;i.select();return()=>{}})}};
+$('create-room').onclick=()=>{openDialog('ルームを作成','作成',()=>{$('dialog-content').append(el('p','notice','作成者はKP、招待された参加者はPLになります。招待URLを知っている人が参加できます。2つの公開MQTTテストサーバーへ接続します。セッションは保存されず、接続が切れることがあります。個人情報を入れず、信頼できる人と使ってください。'));return()=>enter(newSecret(),'keeper')})};$('join-room').onclick=()=>{openDialog('ルームに参加','参加',()=>{const code=field('招待URLまたは招待コード','','text','https://…/#room=…');$('dialog-content').append(el('p','notice','招待URLは第三者に公開しないでください。'));return()=>{const s=code.value.trim(),secret=s.includes('#room=')?s.split('#room=')[1]:s;return enter(secret)}})};$('leave-room').onclick=leave;$('copy-room').onclick=async()=>{try{await navigator.clipboard.writeText(roomURL());toast('招待URLをコピーしました')}catch{openDialog('招待URL','閉じる',()=>{const i=field('このURLを共有',roomURL());i.readOnly=true;i.select();return()=>{}})}};
 uiRoom();renderLog();const initial=new URLSearchParams(location.hash.slice(1)).get('room');if(initial){if(validSecret(initial))enter(initial,restoredRole(initial)).catch(e=>toast(e.message));else toast('招待URLが不正です')}
