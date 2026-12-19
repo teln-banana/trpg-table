@@ -640,4 +640,12 @@ document.addEventListener('visibilitychange',()=>{
 $('role-select').onchange=e=>{if(room)return;role=e.target.value==='keeper'?'keeper':'player';save('table-role-offline',role);$('secret-roll').checked=false;if(role==='player'&&view.startsWith('npc:'))view='self';renderMembers();renderSheet();renderScene()};
 
 $('create-room').onclick=()=>{openDialog('ルームを作成','作成',()=>{$('dialog-content').append(el('p','notice','作成者はKP、招待された参加者はPLになります。招待URLを知っている人が参加できます。2つの公開MQTTテストサーバーへ接続します。セッションは保存されず、接続が切れることがあります。個人情報を入れず、信頼できる人と使ってください。'));return()=>enter(newSecret(),'keeper')})};$('join-room').onclick=()=>{openDialog('ルームに参加','参加',()=>{const code=field('招待URLまたは招待コード','','text','https://…/#room=…');$('dialog-content').append(el('p','notice','招待URLは第三者に公開しないでください。'));return()=>{const s=code.value.trim(),secret=s.includes('#room=')?s.split('#room=')[1]:s;return enter(secret)}})};$('leave-room').onclick=leave;$('copy-room').onclick=async()=>{try{await navigator.clipboard.writeText(roomURL());toast('招待URLをコピーしました')}catch{openDialog('招待URL','閉じる',()=>{const i=field('このURLを共有',roomURL());i.readOnly=true;i.select();return()=>{}})}};
-uiRoom();renderLog();const initial=new URLSearchParams(location.hash.slice(1)).get('room');if(initial){if(validSecret(initial))enter(initial,restoredRole(initial)).catch(e=>toast(e.message));else toast('招待URLが不正です')}
+function joinFromLocation(){
+ const secret=new URLSearchParams(location.hash.slice(1)).get('room');
+ if(room||!secret)return;
+ if(!validSecret(secret)){toast('招待URLが不正です');return}
+ enter(secret,restoredRole(secret)).catch(e=>toast(e.message))
+}
+// Reopening the invitation in a tab after leaving can change only its hash.
+window.addEventListener('hashchange',joinFromLocation);
+uiRoom();renderLog();joinFromLocation();
