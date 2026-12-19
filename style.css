@@ -17,8 +17,8 @@
 .handout-sign:before,.handout-sign:after{content:"";position:absolute;top:11px;width:7px;height:7px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#c4c2b4,#564b3a 60%,#312618);box-shadow:0 1px #21190d;z-index:-1}.handout-sign:before{left:11px}.handout-sign:after{right:11px}
 .dialog-content textarea{background:#1c1c1e;color:var(--text);border:1px solid #56565a;border-radius:5px;padding:9px;min-height:112px;width:100%;font:inherit;resize:vertical;line-height:1.55}
 .dialog-handout-preview{display:grid;place-items:safe center;overflow:auto;max-height:255px;min-height:100px;padding:12px;background:#161617;border:1px solid var(--line);border-radius:5px}.dialog-handout-preview .handout-card{padding:17px 23px;width:100%}.dialog-handout-preview .handout-body{font-size:14px}.dialog-handout-preview h3{font-size:18px;margin-bottom:8px}
-.portrait-editor{display:flex;align-items:center;gap:12px;margin:0 0 12px;min-width:0}.portrait-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.portrait-preview{width:67px;height:90px;display:grid;place-items:center;padding:0;overflow:hidden;border:1px solid #6e6557;background:#232326;flex:0 0 auto}.portrait-preview img{width:100%;height:100%;object-fit:contain;pointer-events:none}.portrait-gallery{display:flex;align-items:stretch;gap:8px;overflow-x:auto;flex-shrink:0;margin-top:8px;padding:4px 0 1px;height:100px}.portrait-gallery button{flex:0 0 75px;max-width:75px;min-width:0;display:grid;grid-template-rows:minmax(0,1fr) auto;align-items:center;justify-items:center;gap:2px;padding:3px;border:1px solid #494742;border-radius:4px;background:#232326;overflow:hidden}.portrait-gallery img{min-height:0;width:100%;height:100%;object-fit:contain}.portrait-gallery span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;font-size:10px;color:#d9ccb6}.portrait-large{display:block;width:100%;max-height:59dvh;object-fit:contain;min-height:80px;background:#171719;border-radius:5px}
-@media(max-width:760px){.scene-section:has(.portrait-gallery:not([hidden])){height:376px}.portrait-gallery{height:89px}.scene-create-actions button{font-size:12px;padding:6px 9px}.scene-document{padding:10px 10px 48px}.handout-card{padding:22px}.scene-overlay{flex-wrap:wrap;max-width:calc(100% - 16px);justify-content:flex-end}.scene-overlay button{font-size:11px;padding:4px 7px}}
+.portrait-editor{display:flex;align-items:center;gap:12px;margin:0 0 12px;min-width:0}.portrait-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.portrait-preview{width:67px;height:90px;display:grid;place-items:center;padding:0;overflow:hidden;border:1px solid #6e6557;background:#232326;flex:0 0 auto}.portrait-preview img{width:100%;height:100%;object-fit:contain;pointer-events:none}.portrait-large{display:block;width:100%;max-height:59dvh;object-fit:contain;min-height:80px;background:#171719;border-radius:5px}
+@media(max-width:760px){.scene-create-actions button{font-size:12px;padding:6px 9px}.scene-document{padding:10px 10px 48px}.handout-card{padding:22px}.scene-overlay{flex-wrap:wrap;max-width:calc(100% - 16px);justify-content:flex-end}.scene-overlay button{font-size:11px;padding:4px 7px}}
 
 /* Handout navigation sits outside the scrollable article, even with portraits. */
 .scene:has(.scene-document:not([hidden])){flex-direction:column;align-items:stretch;overflow:hidden}
@@ -134,3 +134,29 @@
  .skill-row.with-modifier .skill-actions{gap:0}
  .skill-row.with-modifier button{padding-inline:2px;font-size:11px}
 }
+
+.portrait-gallery{display:flex;gap:8px;overflow-x:auto;margin-top:8px;flex:none;padding-bottom:3px;scrollbar-width:thin}
+.portrait-tile{flex:0 0 112px;min-width:0;background:#222224;border:1px solid #494742;border-radius:6px;overflow:hidden;display:flex;flex-direction:column}
+.portrait-tile button{padding:0;border:0;background:transparent;color:inherit;min-width:0;border-radius:0}
+.portrait-tile button:focus-visible{outline-offset:-2px}
+.portrait-tile button:hover{background:#35312b}
+.portrait-tile .portrait-zoom{display:grid;grid-template-rows:minmax(0,1fr) auto;gap:1px;flex:0 0 auto;width:100%;padding:3px;height:clamp(60px,8.8dvh,90px)}
+.portrait-zoom img{display:block;object-fit:contain;width:100%;height:100%;min-height:0}
+.portrait-zoom span{font-size:11px;color:#e2d3b9;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;min-width:0}
+.portrait-tile .portrait-vitals,.portrait-vitals{display:grid;gap:2px;align-content:start;padding:4px 7px 6px;border-top:1px solid #45423d;font-size:11px;line-height:1.24;font-variant-numeric:tabular-nums}
+.portrait-tile .portrait-vitals{min-height:54px}
+.portrait-meter{position:relative;display:flex;align-items:center;justify-content:space-between;gap:3px;padding-bottom:2px;font-weight:500;color:#eeeae3}
+.portrait-meter::after{content:"";height:2px;background:linear-gradient(to right,var(--meter) var(--fill),#444446 var(--fill));position:absolute;bottom:0;left:0;right:0;border-radius:2px}
+.portrait-meter b{font-size:10px;color:var(--meter)}
+.portrait-meter.hp{--meter:#df9587}.portrait-meter.san{--meter:#d9c178}.portrait-meter.mp{--meter:#94b6dc}
+.portrait-vitals:empty,.portrait-tile .portrait-vitals:empty{display:none}
+.dialog-content>.portrait-vitals{border:0;grid-template-columns:repeat(auto-fit,minmax(85px,1fr));gap:12px;font-size:14px}
+.dialog-content>.portrait-vitals b{font-size:12px}
+#edit-player-stats{width:100%;margin-top:10px}
+.kp-vitals,.kp-abilities{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.kp-vitals label,.kp-abilities label{display:grid;gap:4px;font-size:12px;color:#ddcfb4}
+.kp-vitals input,.kp-abilities input{font-variant-numeric:tabular-nums}
+.kp-vitals input:disabled,.kp-abilities input:disabled{opacity:.65}
+.kp-vitals input:not([type=checkbox]),.kp-abilities input:not([type=checkbox]){padding:5px 4px}
+@media(max-width:760px){.scene-section:has(.portrait-gallery:not([hidden])){height:447px}.portrait-tile{flex-basis:106px}}
+@media(min-width:761px){.scene-section:has(.portrait-gallery:not([hidden])){min-height:360px}.stage:has(.portrait-gallery:not([hidden])){overflow-y:auto}.stage:has(.portrait-gallery:not([hidden])) .table-section{min-height:325px}}

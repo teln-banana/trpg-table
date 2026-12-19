@@ -1,3 +1,4 @@
+import {VITALS,ABILITIES,portraitVitals,writableStat,statValue,statLabel,patchedSheet,createKeeperKeys,signEdit,verifyEdit,validPublicKey} from './player-stats.mjs?v=vitals1';
 import {rollFormula,level,damageBonus} from './dice.mjs?v=rollchain1';
 import {derivedStats,applyDerived} from './sheet-stats.mjs?v=rollchain1';
 import {OCCUPATION_STATS,cleanOccupationStat,SKILL_SUGGESTIONS,initialSkillValue,skillBudget,cleanSkillPoints,recalcSkillPoints,activateSkillPoints,setSkillAllocation,mythosSkill,cleanSkillModifier,effectiveSkillValue,publicSkills} from './skill-points.mjs?v=skillpoints1';
@@ -35,7 +36,7 @@ function vars(s=sheet){const v={...s.stats,HP:s.hp,SAN:s.san,MP:s.mp,DB:damageBo
 function presetsFor(s){const list=[{name:'目星',formula:'1D100<=目星'},{name:'聞き耳',formula:'1D100<=聞き耳'},{name:'図書館',formula:'1D100<=図書館'},{name:'SANチェック',formula:'1D100<=SAN'},{name:'幸運',formula:'1D100<=LUCK'}];if(s.edition==='6')list.push({name:'キック',formula:'1D100<=キック',success:'1D6+DB'},{name:'こぶし',formula:'1D100<=こぶし',success:'1D3+DB'});else list.push({name:'格闘',formula:'1D100<=近接戦闘',success:'1D3+DB'});return [...list.map((p,i)=>({...p,id:'base-'+i})),...(s.custom??[])]}
 function publishSheet(withPortrait=false){
  const data={...sheetForSharing(sheet),skills:publicSkills(sheet.skills)};
- send('sheet',{sheet:data,portraitRev:sheet.portraitRev});
+ send('sheet',{sheet:data,portraitRev:sheet.portraitRev,sequence:++sheetSequence,statEdits:1});
  if(withPortrait)send('portrait',{portrait:sheet.portrait,rev:sheet.portraitRev});
 }
 function actorFor(id=view){
@@ -96,12 +97,58 @@ function renderPortraitEditor(){
  $('add-portrait-variant').hidden=!editable||!variants.length;$('add-portrait-variant').disabled=variants.length>=MAX_VARIANTS;
  $('rename-portrait').hidden=!editable||!active;$('remove-portrait').hidden=!editable||!active;
 }
-function openPortrait(name,data){if(!data)return;openDialog(name+' の立ち絵','閉じる',()=>{const img=el('img','portrait-large');img.src=data;img.alt=name+'の立ち絵';$('dialog-content').append(img);return()=>{}})}
+function canEditPlayer(id){
+ const p=peers.get(id);
+ return !!(room&&!suspended&&role==='keeper'&&p?.role==='player'&&p.sheet&&p.canReceiveStats)
+}
+function drawPortraitVitals(node,s){
+ const rows=portraitVitals(s),signature=JSON.stringify(rows);
+ if(node.dataset.values===signature)return;
+ node.dataset.values=signature;
+ node.replaceChildren(...rows.map(({key,label,value,max})=>{
+  const line=el('span','portrait-meter '+key);
+  line.style.setProperty('--fill',(max?Math.min(100,value/max*100):0)+'%');
+  line.append(el('b','',label),el('span','',value+' / '+max));
+  return line
+ }))
+}
+function portraitSheet(id){
+ const a=actorFor(id);
+ return a?.npc?projectNPC(a.npc,false):a?.s
+}
+function openPortrait(name,data,id=view){
+ if(!data)return;
+ openDialog(name+' の立ち絵','閉じる',()=>{
+  const img=el('img','portrait-large'),stats=el('div','portrait-vitals');
+  img.src=data;img.alt=name+'の立ち絵';stats.dataset.actor=id;
+  drawPortraitVitals(stats,portraitSheet(id));
+  $('dialog-content').append(img,stats);return()=>{}
+ })
+}
 function renderPortraitGallery(){
- const gallery=$('portrait-gallery'),items=[{id:'self',name:sheet.name||'探索者',portrait:sheet.portrait,rev:sheet.portraitRev},...Array.from(peers,([id,p])=>({id,name:p.sheet?.name||'探索者',portrait:p.portrait,rev:p.portraitRev})),...((role==='keeper'?npcs.filter(n=>n.ally).map(n=>({...projectNPC(n,true),rev:n.sheet.portraitRev})):[])),...Array.from(peers).flatMap(([id,p])=>Array.from(p.npcs??[],([npcId,n])=>({...n,id:id+':'+npcId,rev:n.portraitRev})))].filter(x=>x.portrait);
- // Avoid recreating images or restarting image decoding for unrelated room messages.
- const fingerprint=JSON.stringify(items.map(x=>[x.id,x.name,x.rev,x.portrait.length]));if(gallery.dataset.fingerprint===fingerprint)return;gallery.dataset.fingerprint=fingerprint;
- gallery.replaceChildren();gallery.hidden=!items.length;for(const p of items){const tile=button('','',()=>openPortrait(p.name,p.portrait));tile.title=p.name+'の立ち絵を拡大';const img=el('img');img.alt='';img.src=p.portrait;tile.append(img,el('span','',p.name));gallery.append(tile)}
+ const gallery=$('portrait-gallery'),items=[{...sheet,id:'self'},
+  ...Array.from(peers,([id,p])=>({...p.sheet,id,portrait:p.portrait,portraitRev:p.portraitRev})),
+  ...(role==='keeper'?npcs.filter(n=>n.ally).map(n=>({...projectNPC(n,true),id:'npc:'+n.id})):[]),
+  ...Array.from(peers).flatMap(([id,p])=>Array.from(p.npcs??[],([npcId,n])=>({...n,id:'ally:'+id+':'+npcId})))
+ ].filter(x=>x.portrait);
+ const expanded=$('dialog-content').querySelector('.portrait-vitals');
+ if(expanded&&$('dialog').open)drawPortraitVitals(expanded,portraitSheet(expanded.dataset.actor));
+ // Keep images and the horizontal scroll position when only a meter changes.
+ const fingerprint=JSON.stringify(items.map(x=>[x.id,x.name,x.portraitRev,x.portrait.length,canEditPlayer(x.id)]));
+ if(gallery.dataset.fingerprint!==fingerprint){
+  gallery.dataset.fingerprint=fingerprint;gallery.hidden=!items.length;
+  gallery.replaceChildren(...items.map(p=>{
+   const name=p.name||'探索者',tile=el('div','portrait-tile');
+   const zoom=button('','portrait-zoom',()=>openPortrait(name,p.portrait,p.id));
+   zoom.title=name+'の立ち絵を拡大';
+   const img=el('img');img.alt='';img.src=p.portrait;
+   zoom.append(img,el('span','',name));
+   const stats=canEditPlayer(p.id)?button('','portrait-vitals',()=>editPlayerStats(p.id)):el('div','portrait-vitals');
+   if(stats.tagName==='BUTTON')stats.title=name+'のステータスを編集';
+   tile.append(zoom,stats);return tile
+  }))
+ }
+ items.forEach((p,i)=>drawPortraitVitals(gallery.children[i].lastElementChild,p))
 }
 function commitPortrait(a,action){
  if(!editableActor(a))throw Error('このキャラクターの立ち絵を変更できません');
@@ -157,6 +204,7 @@ function toast(message){$('toast').textContent=message;$('toast').hidden=false;c
 function number(value,min,max,onChange,label){const x=el('input');x.type='number';x.min=min;x.max=max;x.value=value;x.setAttribute('aria-label',label);x.onchange=()=>{x.value=clamp(x.value,min,max);onChange(Number(x.value))};return x}
 function renderSheet(){
  const a=actor(),s=a.s,editable=a.editable;renderPortraitEditor();
+ $('edit-player-stats').hidden=!canEditPlayer(a.id);
  $('auto-stats').hidden=!editable;$('auto-complete').checked=!!s.autoComplete;$('init-vitals').hidden=!editable||!s.autoComplete;
  $('auto-hint').hidden=!editable||!s.autoComplete;
  if(editable&&s.autoComplete){const d=derivedStats(s);$('auto-hint').textContent='初期SAN '+d.initialSAN+' ｜ 最大値を自動計算・現在値は手動調整できます。';}
@@ -544,9 +592,77 @@ $('create-drawing').onclick=$('edit-drawing').onclick=drawingDialog;
 
 async function compressImage(f){if(!/^image\/(jpeg|png|webp|gif)$/.test(f.type)||f.size>15e6)throw Error('PNG・JPEG・WebP・GIF、15MB以下の画像を選択してください');const bmp=await createImageBitmap(f);const canvas=el('canvas'),ctx=canvas.getContext('2d');let size=1280;for(let attempt=0;attempt<6;attempt++){const sc=Math.min(1,size/Math.max(bmp.width,bmp.height));canvas.width=Math.max(1,Math.round(bmp.width*sc));canvas.height=Math.max(1,Math.round(bmp.height*sc));ctx.fillStyle='#151515';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bmp,0,0,canvas.width,canvas.height);const data=canvas.toDataURL('image/jpeg',.80-attempt*.07);if(data.length<340000){bmp.close();return data}size*=.8}bmp.close();throw Error('画像を小さくしてください')}
 $('share-image').onclick=$('replace-image').onclick=()=>$('image-file').click();$('image-file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;const url=await compressImage(f);setScene({kind:'image',url,name:f.name,ts:sceneStamp()});toast('画像を共有しました')}catch(err){toast(err.message)}finally{e.target.value=''}};$('clear-image').onclick=()=>setScene({kind:'image',url:'',name:'',ts:sceneStamp()});function updateZoom(){$('zoom-value').textContent=Math.round(zoom*100)+'%';$('scene-image').style.transform=`scale(${zoom})`;const card=$('scene-document').firstElementChild;if(card)card.style.zoom=String(zoom)}$('zoom-out').onclick=()=>{zoom=clamp(zoom-.25,.5,3);updateZoom()};$('zoom-in').onclick=()=>{zoom=clamp(zoom+.25,.5,3);updateZoom()};$('fullscreen-scene').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await $('scene').requestFullscreen()}catch{toast('全画面表示に対応していません')}};
+const pendingEdits=new Map(),handledEdits=new Set();
+let keeperKeys=null,keeperPublic='',sheetSequence=0;
+function editPlayerStats(id){
+ if(!canEditPlayer(id))return;
+ const p=peers.get(id),s=p.sheet,inputs=new Map();
+ openDialog(s.name+' のステータス','変更を反映',()=>{
+  const root=$('dialog-content');
+  function addField(container,key,label){
+   const wrap=el('label','',label),input=el('input');
+   input.type='number';input.min=0;input.max=999;input.required=true;input.value=statValue(s,key);
+   input.disabled=!writableStat(s,key);
+   if(!input.disabled)inputs.set(key,input);
+   wrap.append(input);container.append(wrap)
+  }
+  const vitals=el('div','kp-vitals'),stats=el('div','kp-abilities');
+  for(const [k,label] of VITALS)addField(vitals,k,label+' 現在値');
+  for(const [k,label] of VITALS)addField(vitals,k+'Max',label+' 最大値');
+  for(const k of ABILITIES)addField(stats,k,k+'（'+statNames[k]+'）');
+  root.append(vitals);
+  if(s.autoComplete)root.append(el('p','hint','自動補完中の項目は、PLのキャラシで再計算されます。'));
+  root.append(el('h3','','能力値'),stats);
+  return async()=>{
+   if(!canEditPlayer(id)||peers.get(id)!==p)throw Error('PLが退出しました');
+   const changes=[];
+   for(const [key,input] of inputs){
+    const before=statValue(s,key),value=input.valueAsNumber;
+    if(before!==value)changes.push({key,before,value})
+   }
+   if(!changes.length)return;
+   const edit={from:self,to:id,editId:uid(),changes};
+   if(keeperKeys)edit.signature=await signEdit(keeperKeys,edit);
+   if(edit.from!==self||!canEditPlayer(id))throw Error('接続を確認してください');
+   const timer=setTimeout(()=>{pendingEdits.delete(edit.editId);toast('PLからの返答がありません。値を確認してください')},12000);
+   pendingEdits.set(edit.editId,{id,timer,name:s.name});
+   send('stat-edit',edit);toast(s.name+' に変更を送信しました')
+  }
+ })
+}
+$('edit-player-stats').onclick=()=>editPlayerStats(view);
+async function receivePlayerEdit(m){
+ if(m.to!==self||role!=='player'||m.role!=='keeper'||typeof m.editId!=='string'||m.editId.length>80)return;
+ const from=m.from,session=self,source=peers.get(from);
+ if(!source||source.role!=='keeper'||!Array.isArray(m.changes)||m.changes.length>15)return;
+ const reply=status=>send('stat-reply',{to:from,editId:m.editId,status});
+ try{
+  if(keeperPublic&&!(await verifyEdit(keeperPublic,m)))return;
+  if(!room||suspended||session!==self||peers.get(from)!==source||role!=='player')return;
+  if(handledEdits.has(m.editId))return;
+  handledEdits.add(m.editId);
+  const next=patchedSheet(sheet,m.changes);
+  const summary=m.changes.map(x=>statLabel(x.key)+' '+x.before+' → '+x.value).join('、');
+  if(!keeperPublic&&!confirm('KPの署名を確認できない招待です。次の変更をキャラシに反映しますか？\n'+summary)){reply('declined');return}
+  if(!save('table-sheet-v1',next)){reply('storage');toast('保存容量不足のため変更を反映できませんでした');return}
+  Object.assign(sheet,next);
+  clearTimeout(sheetSendTimer);publishSheet();
+  if(view==='self')renderSheet();
+  renderPortraitGallery();reply('saved');toast('KPが変更しました　'+summary)
+ }catch{reply('conflict')}
+}
+function receiveStatReply(m){
+ const pending=pendingEdits.get(m.editId);
+ if(role!=='keeper'||m.to!==self||!pending||pending.id!==m.from)return;
+ clearTimeout(pending.timer);pendingEdits.delete(m.editId);
+ const messages={saved:'変更を反映しました',declined:'PLが変更をキャンセルしました',storage:'PL側で保存できませんでした',conflict:'変更が競合したか、入力値が範囲外です。開き直してください'};
+ toast(pending.name+'　'+(messages[m.status]??'変更を確認できませんでした'))
+}
 function send(type,payload){if(!room||suspended)return;roomSync.send({id:uid(),from:self,role,type,presence:1,...payload}).catch(()=>toast('共有データの送信に失敗しました'))}
 function receive(m){
  if(!room||!m||m.from===self||typeof m.from!=='string'||m.from.length>90)return;
+ if(m.type==='stat-edit'){void receivePlayerEdit(m);return}
+ if(m.type==='stat-reply'){receiveStatReply(m);return}
  const known=peers.has(m.from);
  const peer=presence.receive(m);if(!peer)return;
  peer.role=m.role==='keeper'?'keeper':m.role==='player'?'player':peer.role??'player';
@@ -556,7 +672,13 @@ function receive(m){
   return
  }
  if(m.type==='sheet'){
+  if(Number.isSafeInteger(m.sequence)){
+   if(m.sequence<=(peer.sheetSequence??-1))return;
+   peer.sheetSequence=m.sequence;
+  }
   peer.sheet=cleanSheet(m.sheet,false);
+  peer.sheet.autoComplete=m.sheet?.autoComplete===true;
+  peer.canReceiveStats=m.statEdits===1;
   if(m.sheet?.portrait){peer.portrait=cleanPortrait(m.sheet.portrait)}
   if(Number.isSafeInteger(m.portraitRev)&&m.portraitRev>=0&&m.portraitRev!==(peer.portraitRev??0)&&Date.now()-(peer.portraitRequested??0)>5000){
    peer.portraitRequested=Date.now();send('portrait-request',{to:m.from});
@@ -591,14 +713,23 @@ function receive(m){
  }else if(m.type==='roll'){if(!m.event?.private)addRoll(m.event,true)}else if(m.type==='table-clear'){clearTable()}
  renderMembers();
 }
-function roomURL(){const u=new URL(location.href);u.hash='room='+room;return u.href}
+function roomURL(){const u=new URL(location.href);u.hash='room='+room+(keeperPublic?'&kp='+keeperPublic:'');return u.href}
 function uiRoom(){
  const active=!!room;$('create-room').hidden=active;$('join-room').hidden=active;$('copy-room').hidden=!active;$('leave-room').hidden=!active;$('role-select').value=role;$('role-select').disabled=active;$('role-select').title=active?'ルーム作成者はKP、招待参加者はPL':'オフラインでKP用NPCを準備できます';
  $('room-label').textContent=active?'ルーム：'+room.slice(0,8):'';$('connection').lastChild.textContent=active?' 接続中':' オフライン';$('connection').classList.remove('online');$('connection').title='';$('connection').removeAttribute('aria-label');renderMembers();renderSheet();renderScene()
 }
-function storeRoomRole(){try{sessionStorage.setItem('table-room-role',JSON.stringify({room,role}))}catch{}}
-function restoredRole(secret){try{const r=JSON.parse(sessionStorage.getItem('table-room-role'));return r?.room===secret&&r.role==='keeper'?'keeper':'player'}catch{return 'player'}}
+function storeRoomRole(){try{sessionStorage.setItem('table-room-role',JSON.stringify({room,role,keeperKeys}))}catch{}}
+async function joinInvitation(raw,restore=false){
+ const params=new URLSearchParams(raw.includes('#')?raw.split('#')[1]:raw.includes('room=')?raw:'room='+raw);
+ const secret=params.get('room'),kp=params.get('kp')||'';
+ if(kp&&!validPublicKey(kp))throw Error('招待URLを確認してください');
+ let saved;
+ if(restore)try{saved=JSON.parse(sessionStorage.getItem('table-room-role'))}catch{}
+ const keeper=saved?.room===secret&&saved.role==='keeper'&&(!kp||saved.keeperKeys?.publicKey===kp);
+ return enter(secret,keeper?'keeper':'player',kp,keeper?saved.keeperKeys:null)
+}
 function stopSharing(){
+ for(const item of pendingEdits.values())clearTimeout(item.timer);pendingEdits.clear();handledEdits.clear();
  clearInterval(heartbeat);clearInterval(pulseTimer);clearInterval(peerTimer);
  clearTimeout(npcTimer);clearTimeout(sheetSendTimer);
  roomSync.close();
@@ -612,14 +743,16 @@ async function startSharing(){
  pulseTimer=setInterval(()=>send('pulse',{}),PULSE_MS);
  peerTimer=setInterval(()=>presence.tick(),500);
 }
-async function enter(secret,newRole='player'){
+async function enter(secret,newRole='player',kp='',savedKeys=null){
  if(!validSecret(secret))throw Error('招待URLまたは32桁の招待コードを確認してください');if(room)leave();
+ keeperKeys=newRole==='keeper'?(savedKeys||await createKeeperKeys()):null;
+ keeperPublic=keeperKeys?.publicKey||kp;
  role=newRole==='keeper'?'keeper':'player';$('secret-roll').checked=false;room=secret;storeRoomRole();
  presence.reset();view='self';logs=[];clearTable();sceneState={url:'',name:'',ts:0};
  history.replaceState(null,'',roomURL());uiRoom();await startSharing();
 }
 function leave(){
- stopSharing();room='';suspended=false;
+ stopSharing();room='';keeperKeys=null;keeperPublic='';suspended=false;
  try{sessionStorage.removeItem('table-room-role')}catch{}
  presence.reset();view='self';logs=[];clearTable();sceneState={url:'',name:'',ts:0};
  history.replaceState(null,'',location.pathname+location.search);uiRoom();toast('ルームから退出しました')
@@ -639,12 +772,12 @@ document.addEventListener('visibilitychange',()=>{
 });
 $('role-select').onchange=e=>{if(room)return;role=e.target.value==='keeper'?'keeper':'player';save('table-role-offline',role);$('secret-roll').checked=false;if(role==='player'&&view.startsWith('npc:'))view='self';renderMembers();renderSheet();renderScene()};
 
-$('create-room').onclick=()=>{openDialog('ルームを作成','作成',()=>{$('dialog-content').append(el('p','notice','作成者はKP、招待された参加者はPLになります。招待URLを知っている人が参加できます。2つの公開MQTTテストサーバーへ接続します。セッションは保存されず、接続が切れることがあります。個人情報を入れず、信頼できる人と使ってください。'));return()=>enter(newSecret(),'keeper')})};$('join-room').onclick=()=>{openDialog('ルームに参加','参加',()=>{const code=field('招待URLまたは招待コード','','text','https://…/#room=…');$('dialog-content').append(el('p','notice','招待URLは第三者に公開しないでください。'));return()=>{const s=code.value.trim(),secret=s.includes('#room=')?s.split('#room=')[1]:s;return enter(secret)}})};$('leave-room').onclick=leave;$('copy-room').onclick=async()=>{try{await navigator.clipboard.writeText(roomURL());toast('招待URLをコピーしました')}catch{openDialog('招待URL','閉じる',()=>{const i=field('このURLを共有',roomURL());i.readOnly=true;i.select();return()=>{}})}};
+$('create-room').onclick=()=>{openDialog('ルームを作成','作成',()=>{$('dialog-content').append(el('p','notice','作成者はKP、招待された参加者はPLになります。KPは参加中のPLのHP・SAN・MPと能力値を編集できます。招待URLを知っている人が参加できます。2つの公開MQTTテストサーバーへ接続します。セッションは保存されず、接続が切れることがあります。個人情報を入れず、信頼できる人と使ってください。'));return()=>enter(newSecret(),'keeper')})};$('join-room').onclick=()=>{openDialog('ルームに参加','参加',()=>{const code=field('招待URLまたは招待コード','','text','https://…/#room=…');$('dialog-content').append(el('p','notice','KPは参加中のPLのHP・SAN・MPと能力値を編集できます。招待URLは第三者に公開しないでください。'));return()=>joinInvitation(code.value.trim())})};$('leave-room').onclick=leave;$('copy-room').onclick=async()=>{try{await navigator.clipboard.writeText(roomURL());toast('招待URLをコピーしました')}catch{openDialog('招待URL','閉じる',()=>{const i=field('このURLを共有',roomURL());i.readOnly=true;i.select();return()=>{}})}};
 function joinFromLocation(){
  const secret=new URLSearchParams(location.hash.slice(1)).get('room');
  if(room||!secret)return;
  if(!validSecret(secret)){toast('招待URLが不正です');return}
- enter(secret,restoredRole(secret)).catch(e=>toast(e.message))
+ joinInvitation(location.hash,true).catch(e=>toast(e.message))
 }
 // Reopening the invitation in a tab after leaving can change only its hash.
 window.addEventListener('hashchange',joinFromLocation);

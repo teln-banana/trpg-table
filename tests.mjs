@@ -74,3 +74,41 @@ test('skill temporary modifiers do not spend points and public NPC projections u
  sheet.skills[0].modifier=100;assert.equal(effectiveSkillValue(sheet.skills[0]),100);assert.deepEqual(skillBudget(sheet),budget);
  assert.equal(cleanSkillModifier(-200),-100);
 });
+
+import {portraitVitals,patchedSheet,writableStat,createKeeperKeys,signEdit,verifyEdit} from './player-stats.mjs';
+test('portraits display zero and only publicly shared vitals',()=>{
+ const npc=projectNPC(testNPC,true);
+ assert.deepEqual(portraitVitals({...npc,hp:0}),[{key:'hp',label:'HP',value:0,max:15}]);
+ assert.deepEqual(portraitVitals({san:33}),[]);
+ assert.deepEqual(portraitVitals(),[]);
+ assert.deepEqual(portraitVitals(testNPC.sheet).map(x=>x.label),['HP','SAN','MP']);
+});
+const plFixture={...testNPC.sheet,edition:'6',autoComplete:true,stats:{CON:12,SIZ:12,POW:12,LUCK:60},hp:8,hpMax:12,mp:12,mpMax:12};
+test('keeper changes recalculate derived stats and retain spent points and private sheet data',()=>{
+ const next=patchedSheet(plFixture,[{key:'CON',before:12,value:16},{key:'POW',before:12,value:13},{key:'san',before:40,value:0}]);
+ assert.deepEqual([next.hp,next.hpMax,next.san,next.mp,next.stats.LUCK],[8,14,0,13,65]);
+ assert.equal(next.portrait,plFixture.portrait);
+ assert.deepEqual(next.skills,plFixture.skills);
+ assert.equal(plFixture.stats.CON,12);
+ assert.equal(plFixture.san,40);
+ assert.equal(patchedSheet({...plFixture,autoComplete:false},[{key:'hpMax',before:12,value:17}]).hpMax,17);
+});
+test('reject stale, non-stat, duplicate, invalid and computed edits atomically',()=>{
+ const hp={key:'hp',before:8,value:3};
+ for(const invalid of [{key:'name',before:'駅員',value:10},{...hp,before:7},{...hp,value:13},{...hp,value:-1},{...hp,value:0.2},{key:'hpMax',before:12,value:17},{key:'LUCK',before:60,value:99}]){
+  assert.throws(()=>patchedSheet(plFixture,[{key:'mp',before:12,value:2},invalid]));
+  assert.equal(plFixture.mp,12);
+ }
+ assert.throws(()=>patchedSheet(plFixture,[hp,hp]));
+ assert.equal(writableStat({...plFixture,edition:'7'},'LUCK'),true);
+});
+test('keeper edit signature binds the room creator, recipient, edit ID and changes',async()=>{
+ const kp=await createKeeperKeys(),other=await createKeeperKeys();
+ const edit={from:'keeper',to:'player',editId:'one',changes:[{key:'hp',before:8,value:0}]};
+ edit.signature=await signEdit(JSON.parse(JSON.stringify(kp)),edit);
+ assert.equal(await verifyEdit(kp.publicKey,edit),true);
+ assert.equal(await verifyEdit(other.publicKey,edit),false);
+ for(const change of [{from:'other'},{to:'other'},{editId:'two'},{changes:[]},{signature:''}]){
+  assert.equal(await verifyEdit(kp.publicKey,{...edit,...change}),false);
+ }
+});
