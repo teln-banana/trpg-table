@@ -1,7 +1,7 @@
 // A public NPC is a projection, not a copy of the private record.
 // Missing values are intentionally omitted. They are never filled from defaults.
 import {damageBonus} from './dice.mjs';
-import {cleanPortrait} from './handouts.mjs?v=keeper1';
+import {cleanPortrait} from './handouts.mjs?v=character2';
 export const NPC_STAT_KEYS=['STR','CON','POW','DEX','APP','SIZ','INT','EDU','LUCK'];
 export const NPC_VISIBILITY_KEYS=['portrait','hp','san','mp',...NPC_STAT_KEYS,'DB','skills'];
 export function defaultVisibility(ally=false){return Object.fromEntries(NPC_VISIBILITY_KEYS.map(key=>[key,ally||key==='portrait']))}
@@ -21,6 +21,7 @@ export function projectNPC(npc,withPortrait=true){
 export function cleanPublicNPC(input){
  if(!input||!validID(input.id))return null;
  const out={id:input.id,name:str(input.name,40)||'NPC',edition:input.edition==='6'?'6':'7',stats:{}};
+ if(input.characterType==='player')out.characterType='player';
  for(const k of NPC_STAT_KEYS)if(validVal(input.stats?.[k]))out.stats[k]=input.stats[k];
  for(const k of ['hp','san','mp'])if(validVal(input[k])&&validVal(input[k+'Max'])){out[k]=input[k];out[k+'Max']=input[k+'Max']}
  if(typeof input.DB==='string'&&/^(?:-?\d+|-?\d+D\d+)$/i.test(input.DB)&&input.DB.length<=20)out.DB=input.DB;
@@ -28,6 +29,19 @@ export function cleanPublicNPC(input){
  if(Number.isSafeInteger(input.portraitRev)&&input.portraitRev>=0)out.portraitRev=input.portraitRev;
  const portrait=cleanPortrait(input.portrait);if(portrait)out.portrait=portrait;
  return out;
+}
+// Player sheets are already public to room participants; the handout still uses
+// the same field allowlist, excluding presets, internal metadata and private notes.
+export function projectPlayer(id,sheet){
+ const projection=projectNPC({id:'pc-'+id,sheet,visibility:defaultVisibility(true)},true);
+ return projection?cleanPublicNPC({...projection,characterType:'player'}):null;
+}
+export function publicCharacterFields(input){
+ const n=cleanPublicNPC(input);if(!n)return {vitals:[],stats:[],skills:null};
+ const vitals=[['hp','HP'],['san','SAN'],['mp','MP']].filter(([key])=>Object.hasOwn(n,key)).map(([key,label])=>({key,label,value:n[key],max:n[key+'Max']}));
+ const stats=NPC_STAT_KEYS.filter(key=>Object.hasOwn(n.stats,key)).map(key=>({key,value:n.stats[key]}));
+ if(Object.hasOwn(n,'DB'))stats.push({key:'DB',value:n.DB});
+ return {vitals,stats,skills:n.skills??null};
 }
 export function publicNPCVars(npc){
  const v={...npc.stats};

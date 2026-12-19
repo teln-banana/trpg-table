@@ -1,8 +1,8 @@
 import {rollFormula,level,damageBonus} from './dice.mjs';
 import {DiceRenderer} from './render-dice.mjs?v=f783d50';
 import {RoomSync,newSecret,validSecret} from './sync.mjs?v=relay2';
-import {HANDOUT_STYLES,MAX_HANDOUT_BODY,MAX_PORTRAIT,cleanPortrait,cleanScene} from './handouts.mjs?v=keeper1';
-import {NPC_VISIBILITY_KEYS,cleanVisibility,defaultVisibility,projectNPC,cleanPublicNPC,publicNPCVars,shareableLogs,npcRollIsPrivate} from './npc.mjs?v=keeper1';
+import {HANDOUT_STYLES,MAX_HANDOUT_BODY,MAX_PORTRAIT,cleanPortrait,cleanScene} from './handouts.mjs?v=character2';
+import {NPC_VISIBILITY_KEYS,cleanVisibility,defaultVisibility,projectNPC,projectPlayer,publicCharacterFields,cleanPublicNPC,publicNPCVars,shareableLogs,npcRollIsPrivate} from './npc.mjs?v=character2';
 import {vectorSVG,createDrawingEditor} from './drawing.mjs?v=keeper1';
 const $=id=>document.getElementById(id), el=(name,cls,text)=>{const x=document.createElement(name);if(cls)x.className=cls;if(text!==undefined)x.textContent=text;return x};const clamp=(v,min,max)=>Math.min(max,Math.max(min,Number(v)||0));const txt=(x,n=80)=>typeof x==='string'?x.slice(0,n):'';const button=(text,cls,fn)=>{const b=el('button',cls,text);b.type='button';b.addEventListener('click',fn);return b};const uid=()=>crypto.randomUUID();const load=(k,fallback)=>{try{return JSON.parse(localStorage.getItem(k))??fallback}catch{return fallback}};const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
 const statNames={STR:'筋力',CON:'体力',POW:'精神力',DEX:'敏捷性',APP:'外見',SIZ:'体格',INT:'知性',EDU:'教育',LUCK:'幸運'};
@@ -38,6 +38,24 @@ function actorFor(id=view){
 const actor=()=>actorFor()??actorFor('self');
 const actorVars=a=>a.public?publicNPCVars(a.s):vars(a.s);
 const canPublishScene=()=>!room||role==='keeper';
+function characterHandout(a){
+ if(!a)return null;
+ if(a.npc)return projectNPC(a.npc,true);
+ if(a.public)return cleanPublicNPC(a.s);
+ return projectPlayer(a.id==='self'?self:a.id,a.s);
+}
+function refreshCharacterHandout(a){
+ if(!canPublishScene()||sceneState.kind!=='npc')return;
+ const data=characterHandout(a);
+ if(data&&data.id===sceneState.npc.id&&JSON.stringify(data)!==JSON.stringify(sceneState.npc))setScene({kind:'npc',npc:data,ts:sceneStamp()});
+}
+function showCharacterHandout(){
+ if(!canPublishScene())return;
+ const data=characterHandout(actor());
+ if(!data){toast('キャラクター資料を作成できませんでした');return}
+ setScene({kind:'npc',npc:data,ts:sceneStamp()});toast('公開項目を資料として表示しました');
+}
+
 function saveNPCs(){try{localStorage.setItem('table-npcs-v1',JSON.stringify(npcs))}catch{toast('NPCの保存容量が不足しています。JSON保存を利用してください。')}}
 function publishNPCs(withPortrait=false){
  if(role!=='keeper')return;
@@ -47,7 +65,8 @@ function publishNPCs(withPortrait=false){
 }
 function persistActor(a=actor(),withPortrait=false){
  if(!a.editable||(a.npc&&(!npcs.includes(a.npc)||role!=='keeper')))return;
- if(a.npc){if(sceneState.kind==='npc'&&sceneState.npc.id===a.npc.id&&canPublishScene())setScene({kind:'npc',npc:projectNPC(a.npc,true),ts:sceneStamp()});saveNPCs();clearTimeout(npcTimer);npcTimer=setTimeout(()=>publishNPCs(),200);if(withPortrait)publishNPCs(true)}
+ refreshCharacterHandout(a);
+ if(a.npc){saveNPCs();clearTimeout(npcTimer);npcTimer=setTimeout(()=>publishNPCs(),200);if(withPortrait)publishNPCs(true)}
  else{save('table-sheet-v1',sheet);clearTimeout(sheetSendTimer);sheetSendTimer=setTimeout(()=>publishSheet(),250);if(withPortrait)publishSheet(true)}
  if(view===a.id)$('db').textContent=actorVars(a).DB??'非公開';
  renderPortraitGallery();
@@ -102,8 +121,12 @@ function renderSheet(){
   const actions=el('div','skill-actions'),roll=button('⬡ ロール','outline-gold',()=>perform(sk.name,'1D100<='+sk.value,{}, {actorId:a.id,skill:true})),edit=button('⋯','edit',()=>skillDialog(i));roll.disabled=!a.rollable;edit.disabled=!editable;actions.append(roll,edit);row.append(name,value,actions);$('skills').append(row)
  }
  $('npc-bar').hidden=role!=='keeper';$('npc-count').textContent=npcs.length+' 人';
- $('npc-settings').hidden=!a.npc;
- if(a.npc){$('npc-ally').checked=a.npc.ally;$('npc-private-hint').textContent=a.npc.ally?'公開項目のみ他の参加者に共有されます。':'未公開NPC：判定はKPのみ。資料に表示すると公開項目だけが見えます。'}
+ $('npc-settings').hidden=!a.npc;$('character-handout').hidden=!!a.npc||!canPublishScene();
+ if(a.npc){
+  $('npc-ally').checked=a.npc.ally;
+  const fields=publicCharacterFields(projectNPC(a.npc,false)),labels=[...fields.vitals.map(x=>x.label),...fields.stats.map(x=>x.key),...(fields.skills!==null?['技能']:[])];
+  $('npc-private-hint').textContent=(labels.length?'公開ステータス：'+labels.join('・'):'公開ステータスなし。「公開項目」から表示する数値を選択できます。')+(a.npc.ally?'':'（判定はKPのみ）');
+ }
  $('roll-actor').textContent=a.rollable?'ロール対象：'+s.name:'ロール対象：自分（他PLのシート閲覧中）';
  $('secret-roll-label').hidden=role!=='keeper';
  renderPresets()
@@ -159,7 +182,7 @@ $('npc-visibility').onclick=()=>{
   return()=>{a.npc.visibility=Object.fromEntries(Array.from(checks,([k,c])=>[k,c.checked]));persistActor(a,true);renderSheet();toast('公開項目を保存しました')};
  });
 };
-$('npc-handout').onclick=()=>{const a=actor();if(!a.npc||!canPublishScene())return;setScene({kind:'npc',npc:projectNPC(a.npc,true),ts:sceneStamp()});toast('公開項目を資料として表示しました')};
+$('npc-handout').onclick=$('character-handout').onclick=showCharacterHandout;
 
 function field(label,value='',type='text',placeholder=''){const l=el('label','field',label),i=el('input');i.type=type;i.value=value;i.placeholder=placeholder;i.maxLength=180;l.append(i);$('dialog-content').append(l);return i}
 function openDialog(title,submit,builder){$('dialog').classList.remove('drawing-dialog');$('dialog-title').textContent=title;$('dialog-submit').textContent=submit;$('dialog-content').replaceChildren();$('dialog-error').textContent='';dialogHandler=builder();$('dialog').showModal()}
@@ -192,14 +215,36 @@ function renderHandout(container,data){
  container.replaceChildren(card);return card;
 }
 function renderNPCReference(container,n){
- const card=el('article','npc-reference'),header=el('div','npc-ref-header'),title=el('div');
- if(n.portrait){const img=el('img');img.src=n.portrait;img.alt=n.name+'の立ち絵';header.append(img)}
- title.append(el('h3','',n.name),el('p','hint','NPC ・ 第'+n.edition+'版'));header.append(title);card.append(header);
- const grid=el('div','ref-grid');const add=(k,v)=>{const cell=el('div','ref-stat');cell.append(el('span','',k),el('b','',String(v)));grid.append(cell)};
- for(const [k,label] of [['hp','HP'],['san','SAN'],['mp','MP']])if(Object.hasOwn(n,k))add(label,n[k]+'/'+n[k+'Max']);
- for(const [k,v] of Object.entries(n.stats))add(k,v);if(Object.hasOwn(n,'DB'))add('DB',n.DB);if(grid.childElementCount)card.append(grid);
- if(n.skills?.length){const group=el('div','ref-skills');for(const sk of n.skills)group.append(el('span','',sk.name+' '+sk.value+'%'));card.append(group)}
- container.replaceChildren(card);
+ const card=el('article','npc-reference character-reference');
+ const header=el('header','ref-nameplate');
+ header.append(el('h3','',n.name),el('p','hint',(n.characterType==='player'?'探索者':'NPC')+' ・ 第'+n.edition+'版'));
+ card.append(header);
+ const fields=publicCharacterFields(n),main=el('div','ref-main'),status=el('div','ref-status');
+ if(n.portrait){const figure=el('div','ref-portrait'),img=el('img');img.src=n.portrait;img.alt=n.name+'の立ち絵';figure.append(img);main.classList.add('has-portrait');main.append(figure)}
+ if(fields.vitals.length){
+  const group=el('div','ref-vitals');
+  for(const v of fields.vitals){
+   const cell=el('div','ref-vital ref-vital-'+v.key),num=el('div','ref-vital-value'),meter=el('div','ref-meter');
+   num.append(el('b','',String(v.value)),el('span','',' / '+v.max));
+   const fill=el('div','ref-meter-fill');fill.style.width=(v.max>0?Math.min(100,Math.max(0,v.value/v.max*100)):0)+'%';
+   meter.append(fill);meter.setAttribute('aria-hidden','true');cell.append(el('span','ref-label',v.label),num,meter);group.append(cell)
+  }
+  status.append(group)
+ }
+ if(fields.stats.length){
+  const group=el('section','ref-section'),grid=el('div','ref-stat-grid');
+  group.append(el('h4','','能力値'));
+  for(const stat of fields.stats){const tile=el('div','ref-stat-tile'),name=el('div','ref-stat-label');name.append(el('b','',stat.key));if(statNames[stat.key])name.append(el('small','',statNames[stat.key]));tile.append(name,el('strong','',String(stat.value)));grid.append(tile)}
+  group.append(grid);status.append(group)
+ }
+ if(fields.skills!==null){
+  const group=el('section','ref-section'),list=el('div','ref-skill-list');group.append(el('h4','','技能'));
+  for(const sk of fields.skills){const row=el('div','ref-skill-row');row.append(el('span','',sk.name),el('b','',sk.value+'%'));list.append(row)}
+  if(!fields.skills.length)list.append(el('p','hint','登録された公開技能はありません。'));
+  group.append(list);status.append(group)
+ }
+ if(!status.childElementCount)status.append(el('p','ref-no-stats','公開されているステータスはありません。'));
+ main.append(status);card.append(main);container.replaceChildren(card);
 }
 function renderScene(){
  const isDoc=sceneState.kind==='document',isDrawing=sceneState.kind==='drawing',isNPC=sceneState.kind==='npc',structured=isDoc||isDrawing||isNPC,hasImage=!!sceneState.url,has=structured||hasImage,allowed=canPublishScene();
@@ -257,10 +302,10 @@ function receive(m){
   if(Number.isSafeInteger(m.portraitRev)&&m.portraitRev>=0&&m.portraitRev!==(peer.portraitRev??0)&&Date.now()-(peer.portraitRequested??0)>5000){
    peer.portraitRequested=Date.now();send('portrait-request',{to:m.from});
   }
-  if(view===m.from)renderSheet();
+  if(view===m.from)renderSheet();refreshCharacterHandout(actorFor(m.from));
  }else if(m.type==='portrait'){
   if(Number.isSafeInteger(m.rev)&&m.rev>=0&&m.rev>=(peer.portraitRev??0)&&(m.portrait===''||cleanPortrait(m.portrait))){
-   peer.portrait=cleanPortrait(m.portrait);peer.portraitRev=m.rev;if(view===m.from)renderPortraitEditor();
+   peer.portrait=cleanPortrait(m.portrait);peer.portraitRev=m.rev;if(view===m.from)renderPortraitEditor();refreshCharacterHandout(actorFor(m.from));
   }
  }else if(m.type==='portrait-request'&&m.to===self){
   send('portrait',{portrait:sheet.portrait,rev:sheet.portraitRev});
