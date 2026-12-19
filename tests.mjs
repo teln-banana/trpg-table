@@ -48,3 +48,29 @@ test('derived stats follow rule edition and preserve depleted current values',()
  const prev=derivedStats(s);s.edition='7';s.stats={CON:55,SIZ:70,POW:70,LUCK:30};applyDerived(s,{previous:prev});
  assert.deepEqual([s.hp,s.hpMax,s.mp,s.mpMax,s.san,s.sanMax,s.stats.LUCK],[12,12,14,14,70,91,30]);
 });
+
+import {initialSkillValue,skillBudget,activateSkillPoints,setSkillAllocation,recalcSkillPoints,effectiveSkillValue,publicSkills,cleanSkillModifier} from './skill-points.mjs';
+test('separate occupation and interest budgets for both editions',()=>{
+ const s={edition:'6',stats:{EDU:14,INT:15,DEX:12},skills:[],occupationStat:'EDU'};
+ assert.deepEqual([skillBudget(s).occupation,skillBudget(s).interest],[280,150]);assert.equal(initialSkillValue(s,'回避'),24);assert.equal(initialSkillValue(s,'聞き耳'),25);
+ s.edition='7';s.stats={EDU:70,INT:75,DEX:60};assert.deepEqual([skillBudget(s).occupation,skillBudget(s).interest],[280,150]);
+ s.occupationStat='DEX';assert.equal(skillBudget(s).occupation,260);assert.equal(initialSkillValue(s,'回避'),30);assert.equal(initialSkillValue(s,'聞き耳'),20);assert.equal(initialSkillValue(s,'心理学'),10);
+});
+test('point mode converts existing skill values without resetting them and limits spending',()=>{
+ const s={edition:'7',stats:{EDU:10,INT:10,DEX:40},skills:[{name:'目星',value:60},{name:'回避',value:30},{name:'独自技能',value:17}]};
+ activateSkillPoints(s);assert.deepEqual(s.skills.map(x=>x.value),[60,30,17]);
+ assert.deepEqual([s.skills[0].base,s.skills[0].occupation,s.skills[0].interest],[25,35,0]);
+ assert.deepEqual([skillBudget(s).occupationLeft,skillBudget(s).interestLeft],[0,15]);
+ assert.equal(setSkillAllocation(s,s.skills[0],'occupation',45),35);
+ assert.equal(setSkillAllocation(s,s.skills[0],'interest',50),15);
+ assert.equal(s.skills[0].value,75);assert.equal(skillBudget(s).interestLeft,0);
+ s.stats.DEX=50;recalcSkillPoints(s);assert.equal(s.skills[1].base,25);assert.equal(s.skills[1].value,35);
+});
+test('skill temporary modifiers do not spend points and public NPC projections use effective value',()=>{
+ const sheet={edition:'7',stats:{EDU:70,INT:50},skills:[{name:'目星',value:70,base:25,occupation:30,interest:15,modifier:-20}],skillPointMode:true};
+ const budget=skillBudget(sheet);assert.equal(effectiveSkillValue(sheet.skills[0]),50);
+ assert.deepEqual(publicSkills(sheet.skills),[{name:'目星',value:50}]);
+ assert.equal(projectNPC({id:'npc-test',sheet,visibility:{skills:true}}).skills[0].value,50);
+ sheet.skills[0].modifier=100;assert.equal(effectiveSkillValue(sheet.skills[0]),100);assert.deepEqual(skillBudget(sheet),budget);
+ assert.equal(cleanSkillModifier(-200),-100);
+});

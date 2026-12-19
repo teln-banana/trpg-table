@@ -1,18 +1,20 @@
 import {rollFormula,level,damageBonus} from './dice.mjs?v=rollchain1';
 import {derivedStats,applyDerived} from './sheet-stats.mjs?v=rollchain1';
+import {OCCUPATION_STATS,cleanOccupationStat,SKILL_SUGGESTIONS,initialSkillValue,skillBudget,cleanSkillPoints,recalcSkillPoints,activateSkillPoints,setSkillAllocation,mythosSkill,cleanSkillModifier,effectiveSkillValue,publicSkills} from './skill-points.mjs?v=skillpoints1';
 import {DiceRenderer} from './render-dice.mjs?v=f783d50';
 import {RoomSync,newSecret,validSecret} from './sync.mjs?v=relay2';
 import {HANDOUT_STYLES,MAX_HANDOUT_BODY,MAX_PORTRAIT,cleanPortrait,cleanScene} from './handouts.mjs?v=character2';
-import {NPC_VISIBILITY_KEYS,cleanVisibility,defaultVisibility,projectNPC,projectPlayer,publicCharacterFields,cleanPublicNPC,publicNPCVars,shareableLogs,npcRollIsPrivate} from './npc.mjs?v=rollchain1';
+import {NPC_VISIBILITY_KEYS,cleanVisibility,defaultVisibility,projectNPC,projectPlayer,publicCharacterFields,cleanPublicNPC,publicNPCVars,shareableLogs,npcRollIsPrivate} from './npc.mjs?v=skillpoints1';
 import {MAX_VARIANTS,cleanPortraitSet,editPortraitSet,sheetForSharing} from './portraits.mjs?v=portraits1';
 import {vectorSVG,createDrawingEditor} from './drawing.mjs?v=keeper1';
 const $=id=>document.getElementById(id), el=(name,cls,text)=>{const x=document.createElement(name);if(cls)x.className=cls;if(text!==undefined)x.textContent=text;return x};const clamp=(v,min,max)=>Math.min(max,Math.max(min,Number(v)||0));const txt=(x,n=80)=>typeof x==='string'?x.slice(0,n):'';const button=(text,cls,fn)=>{const b=el('button',cls,text);b.type='button';b.addEventListener('click',fn);return b};const uid=()=>crypto.randomUUID();const load=(k,fallback)=>{try{return JSON.parse(localStorage.getItem(k))??fallback}catch{return fallback}};const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
 const statNames={STR:'筋力',CON:'体力',POW:'精神力',DEX:'敏捷性',APP:'外見',SIZ:'体格',INT:'知性',EDU:'教育',LUCK:'幸運'};
-const defaults=()=>({name:'探索者',portrait:'',portraitRev:0,portraitVariants:[],portraitSelected:'',autoComplete:false,edition:'7',stats:{STR:50,CON:60,POW:65,DEX:70,APP:55,SIZ:65,INT:75,EDU:70,LUCK:60},hp:12,hpMax:12,san:65,sanMax:99,mp:13,mpMax:13,skills:[{name:'目星',value:75},{name:'聞き耳',value:60},{name:'図書館',value:70},{name:'心理学',value:50},{name:'回避',value:35},{name:'近接戦闘',value:25},{name:'説得',value:45},{name:'鍵開け',value:30},{name:'応急手当',value:30},{name:'オカルト',value:55}],custom:[]});
-function cleanSheet(v,local=true){const base=defaults();if(!v||typeof v!=='object')return base;const o={...base,name:txt(v.name,40)||'探索者',edition:v.edition==='6'?'6':'7',autoComplete:local&&v.autoComplete===true,portrait:cleanPortrait(v.portrait),portraitRev:Number.isSafeInteger(v.portraitRev)&&v.portraitRev>=0?v.portraitRev:0,stats:{},skills:[],custom:[]};for(const k of Object.keys(statNames))o.stats[k]=clamp(v.stats?.[k]??base.stats[k],0,999);for(const k of ['hp','hpMax','san','sanMax','mp','mpMax'])o[k]=clamp(v[k]??base[k],0,999);o.skills=(Array.isArray(v.skills)?v.skills:base.skills).slice(0,100).filter(x=>x&&typeof x.name==='string').map(x=>({name:txt(x.name,40),value:clamp(x.value,0,100)}));o.custom=(Array.isArray(v.custom)?v.custom:[]).slice(0,50).filter(x=>x&&x.name&&x.formula).map(x=>({id:txt(x.id,70)||uid(),name:txt(x.name,50),formula:txt(x.formula,180),success:txt(x.success,180),failure:txt(x.failure,180)}));if(local){Object.assign(o,cleanPortraitSet(v));if(o.autoComplete)applyDerived(o)}else{delete o.portraitVariants;delete o.portraitSelected}return o}
+const defaults=()=>({name:'探索者',portrait:'',portraitRev:0,portraitVariants:[],portraitSelected:'',autoComplete:false,skillPointMode:false,occupationStat:'EDU',edition:'7',stats:{STR:50,CON:60,POW:65,DEX:70,APP:55,SIZ:65,INT:75,EDU:70,LUCK:60},hp:12,hpMax:12,san:65,sanMax:99,mp:13,mpMax:13,skills:[{name:'目星',value:75},{name:'聞き耳',value:60},{name:'図書館',value:70},{name:'心理学',value:50},{name:'回避',value:35},{name:'近接戦闘',value:25},{name:'説得',value:45},{name:'鍵開け',value:30},{name:'応急手当',value:30},{name:'オカルト',value:55}],custom:[]});
+function cleanSheet(v,local=true){const base=defaults();if(!v||typeof v!=='object')return base;const o={...base,name:txt(v.name,40)||'探索者',edition:v.edition==='6'?'6':'7',autoComplete:local&&v.autoComplete===true,skillPointMode:local&&v.skillPointMode===true,occupationStat:cleanOccupationStat(v.occupationStat),portrait:cleanPortrait(v.portrait),portraitRev:Number.isSafeInteger(v.portraitRev)&&v.portraitRev>=0?v.portraitRev:0,stats:{},skills:[],custom:[]};for(const k of Object.keys(statNames))o.stats[k]=clamp(v.stats?.[k]??base.stats[k],0,999);for(const k of ['hp','hpMax','san','sanMax','mp','mpMax'])o[k]=clamp(v[k]??base[k],0,999);o.skills=(Array.isArray(v.skills)?v.skills:base.skills).slice(0,100).filter(x=>x&&typeof x.name==='string').map(x=>({name:txt(x.name,40),value:clamp(x.value,0,100),...(local?{...cleanSkillPoints(x),modifier:cleanSkillModifier(x.modifier)}:{})}));o.custom=(Array.isArray(v.custom)?v.custom:[]).slice(0,50).filter(x=>x&&x.name&&x.formula).map(x=>({id:txt(x.id,70)||uid(),name:txt(x.name,50),formula:txt(x.formula,180),success:txt(x.success,180),failure:txt(x.failure,180)}));if(local){Object.assign(o,cleanPortraitSet(v));recalcSkillPoints(o);if(o.autoComplete)applyDerived(o)}else{delete o.portraitVariants;delete o.portraitSelected}return o}
 let sheet=cleanSheet(load('table-sheet-v1',defaults())),self=uid(),room='',peers=new Map(),view='self',logs=[],sceneState={url:'',name:'',ts:0},zoom=1,latest=null,rollTimer=null,queue=[],animating=false,dialogHandler=null,sheetSendTimer=null,heartbeat=null;let role=load('table-role-offline','player')==='keeper'?'keeper':'player';
 let npcs=(Array.isArray(load('table-npcs-v1',[]))?load('table-npcs-v1',[]):[]).slice(0,24).filter(n=>n&&typeof n.id==='string'&&/^[a-zA-Z0-9_-]{1,70}$/.test(n.id)).map(n=>({id:n.id,ally:n.ally===true,visibility:cleanVisibility(n.visibility),sheet:cleanSheet(n.sheet)}));
 let npcTimer=null,npcSequence=0;
+const pendingReveal=new Map();
 const renderer=new DiceRenderer($('dice-canvas')),effectRenderer=new DiceRenderer($('effect-canvas'));
 const roomSync=new RoomSync({
  onMessage:receive,
@@ -23,10 +25,10 @@ const roomSync=new RoomSync({
  },
  onReady(){send('request',{});publishSheet(true);publishNPCs(true);}
 });
-function vars(s=sheet){const v={...s.stats,HP:s.hp,SAN:s.san,MP:s.mp,DB:damageBonus(s.edition,s.stats.STR,s.stats.SIZ),IDE:s.edition==='6'?s.stats.INT*5:s.stats.INT};for(const sk of s.skills)if(!Object.hasOwn(v,sk.name))v[sk.name]=sk.value;return v}
+function vars(s=sheet){const v={...s.stats,HP:s.hp,SAN:s.san,MP:s.mp,DB:damageBonus(s.edition,s.stats.STR,s.stats.SIZ),IDE:s.edition==='6'?s.stats.INT*5:s.stats.INT};for(const sk of s.skills)if(!Object.hasOwn(v,sk.name))v[sk.name]=effectiveSkillValue(sk);return v}
 function presetsFor(s){const list=[{name:'目星',formula:'1D100<=目星'},{name:'聞き耳',formula:'1D100<=聞き耳'},{name:'図書館',formula:'1D100<=図書館'},{name:'SANチェック',formula:'1D100<=SAN'},{name:'幸運',formula:'1D100<=LUCK'}];if(s.edition==='6')list.push({name:'キック',formula:'1D100<=キック',success:'1D6+DB'},{name:'こぶし',formula:'1D100<=こぶし',success:'1D3+DB'});else list.push({name:'格闘',formula:'1D100<=近接戦闘',success:'1D3+DB'});return [...list.map((p,i)=>({...p,id:'base-'+i})),...(s.custom??[])]}
 function publishSheet(withPortrait=false){
- const data=sheetForSharing(sheet);
+ const data={...sheetForSharing(sheet),skills:publicSkills(sheet.skills)};
  send('sheet',{sheet:data,portraitRev:sheet.portraitRev});
  if(withPortrait)send('portrait',{portrait:sheet.portrait,rev:sheet.portraitRev});
 }
@@ -68,7 +70,7 @@ function publishNPCs(withPortrait=false){
 function editableActor(a){return !!(a?.editable&&(a.npc?npcs.includes(a.npc)&&role==='keeper':a.s===sheet))}
 function persistActor(a=actor(),withPortrait=false,{requireSave=false}={}){
  if(!editableActor(a))return false;
- if(a.s.autoComplete)applyDerived(a.s);
+ recalcSkillPoints(a.s);if(a.s.autoComplete)applyDerived(a.s);
  const saved=a.npc?saveNPCs():save('table-sheet-v1',sheet);
  if(!saved&&!a.npc)toast('キャラシの保存容量が不足しています。JSON保存を利用してください。');
  if(!saved&&requireSave)return false;
@@ -161,15 +163,9 @@ function renderSheet(){
  }
  $('stats').replaceChildren();for(const [key,label] of Object.entries(statNames)){
   const box=el('label','stat');box.append(el('span','',key+'（'+label+'）'));
-  if(!Object.hasOwn(s.stats,key))box.append(el('span','hidden-stat','非公開'));else{const val=number(s.stats[key],0,999,v=>{const prev=s.autoComplete?derivedStats(s):null;s.stats[key]=v;if(s.autoComplete)applyDerived(s,{previous:prev});persistActor(a);if(s.autoComplete)renderSheet()},key);val.disabled=!editable||(s.autoComplete&&s.edition==='6'&&key==='LUCK');box.append(val)}$('stats').append(box)
+  if(!Object.hasOwn(s.stats,key))box.append(el('span','hidden-stat','非公開'));else{const val=number(s.stats[key],0,999,v=>{const prev=s.autoComplete?derivedStats(s):null;s.stats[key]=v;if(s.autoComplete)applyDerived(s,{previous:prev});persistActor(a);if(s.autoComplete||s.skillPointMode)renderSheet()},key);val.disabled=!editable||(s.autoComplete&&s.edition==='6'&&key==='LUCK');box.append(val)}$('stats').append(box)
  }
- $('db').textContent=actorVars(a).DB??'非公開';$('skills').replaceChildren();
- if(!Array.isArray(s.skills))$('skills').append(el('p','hint','技能は非公開です。'));
- for(const [i,sk] of (s.skills??[]).entries()){
-  const row=el('div','skill-row'),name=el('span','skill-name',sk.name);name.title=sk.name;
-  const value=number(sk.value,0,100,v=>{sk.value=v;persistActor(a);if(s.autoComplete)renderSheet();else renderPresets()},sk.name+' 技能値');value.disabled=!editable;
-  const actions=el('div','skill-actions'),roll=button('⬡ ロール','outline-gold',()=>{const preset=presetsFor(s).find(p=>p.formula==='1D100<='+sk.name&&(p.success||p.failure));perform(sk.name,'1D100<='+sk.value,preset??{}, {actorId:a.id,skill:true})}),edit=button('⋯','edit',()=>skillDialog(i));roll.disabled=!a.rollable;edit.disabled=!editable;actions.append(roll,edit);row.append(name,value,actions);$('skills').append(row)
- }
+ $('db').textContent=actorVars(a).DB??'非公開';renderSkills(a);
  $('npc-bar').hidden=role!=='keeper';$('npc-count').textContent=npcs.length+' 人';
  $('npc-settings').hidden=!a.npc;$('character-handout').hidden=!!a.npc||!canPublishScene();
  if(a.npc){
@@ -180,6 +176,72 @@ function renderSheet(){
  $('roll-actor').textContent=a.rollable?'ロール対象：'+s.name:'ロール対象：自分（他PLのシート閲覧中）';
  $('secret-roll-label').hidden=role!=='keeper';
  renderPresets()
+}
+function renderSkillBudget(a){
+ const s=a.s,active=a.editable&&s.skillPointMode;
+ $('skill-point-controls').hidden=!a.editable;$('reset-skill-modifiers').hidden=!a.editable||!s.skills.some(x=>x.modifier);$('skill-point-mode').checked=!!s.skillPointMode;$('skill-budget-controls').hidden=!active;
+ if(!active)return;
+ const b=skillBudget(s);
+ for(const key of ['occupation','interest']){
+  const left=b[key+'Left'],node=$(key+'-left');node.textContent='残り '+left;node.classList.toggle('result-bad',left<0);
+  $(key+'-budget').textContent=b[key+'Used']+' / '+b[key]+' 使用';
+ }
+ $('occupation-stat-label').hidden=s.edition==='6';
+ $('occupation-stat').value=s.occupationStat;
+ $('interest-formula').textContent=s.edition==='6'?'職業 EDU×20 ／ 興味 INT×10':'興味ポイント INT×2';
+ const overflow=s.skills.some(x=>x.base+x.occupation+x.interest>100);
+ $('skill-budget-warning').hidden=b.occupationLeft>=0&&b.interestLeft>=0&&!overflow;
+ $('skill-budget-warning').textContent=overflow?'合計が100を超える技能があります。配分を調整してください。':'上限を超えています。割り振りを減らしてください。';
+}
+for(const k of OCCUPATION_STATS)$('occupation-stat').append(new Option(k==='EDU'?'EDU × 4':'EDU × 2 + '+k+' × 2',k));
+$('skill-point-mode').onchange=e=>{
+ const a=actor();if(!a.editable)return;
+ if(e.target.checked){activateSkillPoints(a.s);toast('現在の技能値を保持して仮配分しました。職業・興味の内訳を調整できます。')}
+ else a.s.skillPointMode=false;
+ persistActor(a);renderSheet()
+};
+$('occupation-stat').onchange=e=>{const a=actor();if(!a.editable)return;a.s.occupationStat=cleanOccupationStat(e.target.value);persistActor(a);renderSkillBudget(a)};
+$('reset-skill-modifiers').onclick=()=>{
+ const a=actor();if(!a.editable)return;
+ for(const sk of a.s.skills)sk.modifier=0;
+ persistActor(a);renderSheet();toast('一時補正を解除しました')
+};
+$('reset-skill-allocations').onclick=()=>{
+ const a=actor();if(!a.editable||!a.s.skillPointMode)return;
+ openDialog('技能ポイントを初期化','初期化する',()=>{
+  $('dialog-content').append(el('p','notice','すべての職業・興味ポイントを未配分に戻します。初期値と一時補正はそのままです。'));
+  return()=>{for(const sk of a.s.skills){sk.occupation=0;sk.interest=0}persistActor(a);renderSheet();toast('技能ポイントの配分を初期化しました')}
+ })
+};
+function renderSkills(a){
+ const s=a.s,editable=a.editable,points=editable&&s.skillPointMode,root=$('skills');
+ renderSkillBudget(a);root.replaceChildren();if(!Array.isArray(s.skills))root.append(el('p','hint','技能は非公開です。'));
+ for(const [i,sk] of (s.skills??[]).entries()){
+  const row=el('div',points?'skill-row point-row':'skill-row'),name=el('span','skill-name',sk.name);name.title=sk.name;
+  const value=points?el('output','skill-value',String(sk.value)):number(sk.value,0,100,v=>{sk.value=v;delete sk.base;delete sk.occupation;delete sk.interest;delete sk.baseAuto;persistActor(a);if(s.autoComplete||sk.modifier)renderSheet();else renderPresets()},sk.name+' 技能値');
+  if(points)value.setAttribute('aria-label',sk.name+' 技能値');else value.disabled=!editable;
+  const actions=el('div','skill-actions'),roll=button('⬡ ロール','outline-gold',()=>{const preset=presetsFor(s).find(p=>p.formula==='1D100<='+sk.name&&(p.success||p.failure));perform(sk.name,'1D100<='+effectiveSkillValue(sk),preset??{}, {actorId:a.id,skill:true})}),edit=button('⋯','edit',()=>skillDialog(i));roll.disabled=!a.rollable;edit.disabled=!editable;actions.append(roll,edit);row.append(name,value,actions);
+  const modifier=el('div','skill-modifier');const showModifier=()=>{
+   modifier.hidden=!sk.modifier;
+   modifier.textContent='一時補正 '+(sk.modifier>0?'+':'')+(sk.modifier??0)+' → 判定 '+effectiveSkillValue(sk)+'%';
+  };showModifier();row.append(modifier);
+  if(points){
+   const allocation=el('div','skill-allocation');
+   for(const [key,label] of [['base','初期値'],['occupation','職業'],['interest','興味']]){
+    const wrap=el('label','',label);
+    const input=number(sk[key],0,100,v=>{
+     const actual=setSkillAllocation(s,sk,key,v);input.value=actual;
+     if(actual!==v)toast('技能値または残りポイントの上限に達しています');
+     persistActor(a);value.textContent=String(sk.value);showModifier();renderSkillBudget(a);renderPresets();
+     if(s.autoComplete&&mythosSkill(sk.name))renderSheet();
+    },sk.name+' '+label);
+    if(key!=='base'&&mythosSkill(sk.name))input.disabled=true;
+    wrap.append(input);allocation.append(wrap)
+   }
+   row.append(allocation)
+  }
+  root.append(row)
+ }
 }
 function rollActor(){const a=actor();return a.rollable?a:actorFor('self')}
 function renderPresets(){
@@ -204,7 +266,7 @@ function selectActor(id){view=id;renderMembers();renderSheet()}
 function changeEdition(edition){
  const a=actor(),s=a.s;if(!a.editable||s.edition===edition)return;const to6=edition==='6',previous=s.autoComplete?derivedStats(s):null;
  for(const k of Object.keys(s.stats)){if(k==='LUCK')continue;s.stats[k]=to6?Math.round(s.stats[k]/5):s.stats[k]*5}
- s.edition=edition;const ensure=(name,value)=>{if(!s.skills.some(sk=>sk.name===name))s.skills.push({name,value})};
+ s.edition=edition;const ensure=(name,value)=>{if(!s.skills.some(sk=>sk.name===name))s.skills.push({name,value,...(s.skillPointMode?{base:value,occupation:0,interest:0,baseAuto:true}:{})})};
  if(to6){ensure('キック',25);ensure('こぶし',50)}else ensure('近接戦闘',25);
  if(s.autoComplete)applyDerived(s,{previous});persistActor(a);renderSheet();toast('版を切り替えました。能力値・技能を確認してください。')
 }
@@ -212,6 +274,22 @@ $('character-name').addEventListener('input',e=>{const a=actor();if(!a.editable)
 $('auto-complete').onchange=e=>{const a=actor();if(!a.editable)return;a.s.autoComplete=e.target.checked;persistActor(a);renderSheet()};
 $('init-vitals').onclick=()=>{const a=actor();if(!a.editable||!a.s.autoComplete)return;if(!confirm('HP・MPを最大値、SANを初期値に戻しますか？'))return;applyDerived(a.s,{initial:true});persistActor(a);renderSheet()};
 $('edition').onchange=e=>changeEdition(e.target.value);$('sheet-select').onchange=e=>selectActor(e.target.value);
+function askDeleteNPC(n){
+ if(role!=='keeper'||!npcs.includes(n))return;
+ if($('dialog').open)$('dialog').close();
+ openDialog('NPCを削除','削除する',()=>{
+  const root=$('dialog-content');root.append(el('p','npc-delete-confirm',n.sheet.name+' を削除します。キャラシと登録した立ち絵がこのブラウザから削除され、仲間一覧からも外れます。必要なら先にJSON保存してください。'));
+  return()=>{
+   if(role!=='keeper'||!npcs.includes(n))throw Error('NPCが見つかりません');
+   // Save the removed list first; do not announce a deletion that failed.
+   const next=npcs.filter(x=>x!==n);
+   if(!save('table-npcs-v1',next))throw Error('保存できませんでした。NPCは削除されていません。');
+   npcs=next;if(view==='npc:'+n.id)view='self';
+   if(sceneState.kind==='npc'&&sceneState.npc.id===n.id)setScene({kind:'image',url:'',name:'',ts:sceneStamp()});
+   clearTimeout(npcTimer);publishNPCs(true);renderMembers();renderSheet();toast(n.sheet.name+' を削除しました')
+  }
+ })
+}
 function npcManager(){
  if(role!=='keeper')return;openDialog('NPC管理','閉じる',()=>{
   const root=$('dialog-content');root.append(el('p','notice','NPCはこのブラウザに保存されます。仲間に設定すると、指定した項目がルームに共有されます。'));
@@ -219,9 +297,13 @@ function npcManager(){
    if(npcs.length>=24){toast('NPCは24人までです');return}const n={id:uid(),ally:false,visibility:defaultVisibility(false),sheet:{...defaults(),name:'NPC '+(npcs.length+1)}};
    npcs.push(n);saveNPCs();$('dialog').close();selectActor('npc:'+n.id);
   }),list);
-  for(const n of npcs){const row=el('div','npc-list-row');row.append(el('b','',n.sheet.name),el('span','hint',n.ally?'仲間':'KP専用'),button('編集','compact',()=>{$('dialog').close();selectActor('npc:'+n.id)}),button('削除','compact danger',()=>{if(!confirm(n.sheet.name+' を削除しますか？'))return;npcs=npcs.filter(x=>x!==n);if(sceneState.kind==='npc'&&sceneState.npc.id===n.id)setScene({kind:'image',url:'',name:'',ts:sceneStamp()});saveNPCs();publishNPCs(true);$('dialog').close();renderMembers();renderSheet();npcManager()}));list.append(row)}return()=>{};
+  if(!npcs.length)list.append(el('p','hint','NPCはまだありません。'));
+  for(const n of npcs){
+   const row=el('div','npc-list-row');row.append(el('b','',n.sheet.name),el('span','hint',n.ally?'仲間':'KP専用'),button('編集','compact',()=>{$('dialog').close();selectActor('npc:'+n.id)}),button('削除','compact danger npc-remove',()=>askDeleteNPC(n)));list.append(row)
+  }return()=>{};
  });
 }
+$('npc-delete').onclick=()=>{const a=actor();if(a.npc)askDeleteNPC(a.npc)};
 $('npc-manager').onclick=npcManager;
 $('npc-ally').onchange=e=>{const a=actor();if(!a.npc)return;a.npc.ally=e.target.checked;persistActor(a,true);renderMembers();renderSheet();if(a.npc.ally)toast('仲間に追加しました。公開項目を確認してください。')};
 $('npc-visibility').onclick=()=>{
@@ -239,7 +321,34 @@ $('npc-handout').onclick=$('character-handout').onclick=showCharacterHandout;
 function field(label,value='',type='text',placeholder=''){const l=el('label','field',label),i=el('input');i.type=type;i.value=value;i.placeholder=placeholder;i.maxLength=180;l.append(i);$('dialog-content').append(l);return i}
 function openDialog(title,submit,builder){$('dialog').classList.remove('drawing-dialog');$('dialog-title').textContent=title;$('dialog-submit').textContent=submit;$('dialog-content').replaceChildren();$('dialog-error').textContent='';dialogHandler=builder();$('dialog').showModal()}
 $('dialog-form').onsubmit=async e=>{e.preventDefault();try{await dialogHandler();$('dialog').close()}catch(err){$('dialog-error').textContent=err.message}};$('dialog-close').onclick=$('dialog-cancel').onclick=()=>$('dialog').close();
-function skillDialog(i=-1){const a=actor();if(!a.editable)return;const s=a.s,old=s.skills[i];openDialog(old?'技能を編集':'技能を追加','保存',()=>{const name=field('技能名',old?.name??''),value=field('技能値',old?.value??0,'number');value.min=0;value.max=100;if(old)$('dialog-content').append(button('技能を削除','danger',()=>{s.skills.splice(i,1);persistActor(a);renderSheet();renderPresets();$('dialog').close()}));return()=>{const n=txt(name.value.trim(),40);if(!n)throw Error('技能名を入力してください');if(s.skills.some((s,j)=>j!==i&&s.name===n))throw Error('同じ技能が存在します');const obj={name:n,value:clamp(value.value,0,100)};if(old)s.skills[i]=obj;else s.skills.push(obj);persistActor(a);renderSheet();renderPresets()}})}$('add-skill').onclick=()=>skillDialog();
+function skillDialog(i=-1){
+ const a=actor();if(!a.editable)return;const s=a.s,old=s.skills[i],points=s.skillPointMode;
+ openDialog(old?'技能を編集':'技能を追加','保存',()=>{
+  const name=field('技能名',old?.name??''),value=field(points?'初期値':'技能値',points?(old?.base??0):(old?.value??0),'number');
+  value.min=0;value.max=100;
+  const temp=field('一時補正（±）',old?.modifier??0,'number');temp.min=-100;temp.max=100;
+  $('dialog-content').append(el('p','hint','判定値だけを一時的に変更します。0に戻すと補正解除。技能ポイントは消費しません。'));
+  let automatic=points&&(!old||!!old.baseAuto);
+  if(points){
+   const data=el('datalist');data.id='skill-name-suggestions';for(const n of SKILL_SUGGESTIONS)data.append(new Option(n,n));name.setAttribute('list',data.id);$('dialog-content').append(data);
+   name.addEventListener('input',()=>{if(!old&&automatic){const suggestion=initialSkillValue(s,name.value.trim());value.value=suggestion??0}});
+   value.addEventListener('input',()=>automatic=false);
+   $('dialog-content').append(el('p','notice','初期値と職業・興味の配分から技能値を計算します。対応する技能名を入力すると初期値の候補が入ります。'));
+  }
+  if(old)$('dialog-content').append(button('技能を削除','danger',()=>{s.skills.splice(i,1);persistActor(a);renderSheet();$('dialog').close()}));
+  return()=>{
+   const n=txt(name.value.trim(),40);if(!n)throw Error('技能名を入力してください');if(s.skills.some((sk,j)=>j!==i&&sk.name===n))throw Error('同じ技能が存在します');
+   let obj={name:n,value:clamp(value.value,0,100)};
+   if(points){
+    const base=Math.trunc(obj.value),occupation=old?.occupation??0,interest=old?.interest??0;
+    if(base+occupation+interest>100)throw Error('初期値と配分の合計は100以下にしてください');
+    obj={name:n,base,occupation,interest,baseAuto:automatic&&initialSkillValue(s,n)===base,value:base+occupation+interest}
+   }
+   obj.modifier=cleanSkillModifier(temp.value);if(old)s.skills[i]=obj;else s.skills.push(obj);persistActor(a);renderSheet()
+  }
+ })
+}
+$('add-skill').onclick=()=>skillDialog();
 function presetDialog(p){const a=rollActor();if(!a.editable)return;const sh=a.s;const custom=p&&!p.id.startsWith('base-');openDialog(custom?'プリセットを編集':p?'プリセットをコピー':'プリセットを追加','保存',()=>{const n=field('行動名',p?.name??''),f=field('判定・計算式',p?.formula??'1D100'),s=field('成功後の式（任意）',p?.success??'','text','例：1D6+DB'),r=field('失敗後の式（任意）',p?.failure??'','text','例：1D3');$('dialog-content').append(el('p','notice','追加の計算式は対応する判定結果が出た後、自動で隣にロールします。実際の命中・効果の適用はKPが判断してください。'));if(custom)$('dialog-content').append(button('プリセットを削除','danger',()=>{sh.custom=sh.custom.filter(x=>x.id!==p.id);persistActor(a);renderPresets();$('dialog').close()}));return()=>{if(!n.value.trim())throw Error('行動名を入力してください');rollFormula(f.value,vars(sh),()=>1);if(s.value.trim())rollFormula(s.value,vars(sh),()=>1);if(r.value.trim())rollFormula(r.value,vars(sh),()=>1);const obj={id:custom?p.id:uid(),name:txt(n.value.trim(),50),formula:txt(f.value,180),success:txt(s.value,180),failure:txt(r.value,180)};if(custom)sh.custom=sh.custom.map(x=>x.id===p.id?obj:x);else sh.custom.push(obj);persistActor(a);renderPresets()}})}$('add-preset').onclick=()=>presetDialog();
 function perform(name,formula,preset={},opts={}){
  try{
@@ -266,7 +375,15 @@ function cleanRoll(event,depth=0){
  if(!depth&&followup?.who===event.who){const child=cleanRoll(followup,1);if(child)e.followup=child}
  return e;
 }
-function addRoll(event,animate){const e=cleanRoll(event);if(!e||logs.some(x=>x.id===e.id))return;logs.push(e);logs.sort((a,b)=>b.at-a.at);logs=logs.slice(0,200);renderLog();if(animate){queue.push(e);nextRoll()}}
+function visibleLogs(){
+ return logs.flatMap(e=>{const phase=pendingReveal.get(e.id);if(phase==='pending')return [];if(phase==='primary'&&e.followup){const {followup,...main}=e;return [main]}return [e]})
+}
+function addRoll(event,animate){
+ const e=cleanRoll(event);if(!e||logs.some(x=>x.id===e.id))return;
+ logs.push(e);logs.sort((a,b)=>b.at-a.at);logs=logs.slice(0,200);
+ if(animate){pendingReveal.set(e.id,'pending');queue.push(e);nextRoll()}
+ renderLog()
+}
 function equation(e){return e.calculation&&e.calculation!==String(e.total)?e.calculation+' = '+e.total:''}
 function startStage(e,prefix,r,skip){
  $(prefix+'-overlay').hidden=false;$(prefix+'-player').textContent=e.player+(e.private?' ｜ KPのみ':'');
@@ -283,19 +400,24 @@ function nextRoll(){
  if(animating||!queue.length)return;
  const e=queue.shift(),skip=$('skip-roll').checked||matchMedia('(prefers-reduced-motion: reduce)').matches,duration=skip?0:1570;
  animating=true;latest=e;$('dice-empty').hidden=true;
- $('dice-table').classList.toggle('chained',!!e.followup);$('secondary-roll').hidden=!e.followup;$('effect-overlay').hidden=true;effectRenderer.clear();
+ $('dice-table').classList.remove('chained');$('secondary-roll').hidden=true;$('effect-overlay').hidden=true;effectRenderer.clear();
  startStage(e,'roll',renderer,skip);
  const done=()=>{animating=false;if(queue.length)rollTimer=setTimeout(nextRoll,800)};
  rollTimer=setTimeout(()=>{
   finishStage(e,'roll');
-  if(!e.followup){done();return}
-  rollTimer=setTimeout(()=>{startStage(e.followup,'effect',effectRenderer,skip);rollTimer=setTimeout(()=>{finishStage(e.followup,'effect');done()},duration)},skip?0:300)
+  if(!e.followup){pendingReveal.delete(e.id);renderLog();done();return}
+  pendingReveal.set(e.id,'primary');renderLog();
+  rollTimer=setTimeout(()=>{
+   $('dice-table').classList.add('chained');$('secondary-roll').hidden=false;
+   startStage(e.followup,'effect',effectRenderer,skip);
+   rollTimer=setTimeout(()=>{finishStage(e.followup,'effect');pendingReveal.delete(e.id);renderLog();done()},duration)
+  },skip?0:300)
  },duration);
 }
-function clearTable(){clearTimeout(rollTimer);queue=[];animating=false;latest=null;renderer.clear();effectRenderer.clear();$('dice-empty').hidden=false;$('roll-overlay').hidden=true;$('effect-overlay').hidden=true;$('secondary-roll').hidden=true;$('dice-table').classList.remove('chained')}
+function clearTable(){clearTimeout(rollTimer);pendingReveal.clear();renderLog();queue=[];animating=false;latest=null;renderer.clear();effectRenderer.clear();$('dice-empty').hidden=false;$('roll-overlay').hidden=true;$('effect-overlay').hidden=true;$('secondary-roll').hidden=true;$('dice-table').classList.remove('chained')}
 function renderLog(){
- const root=$('logs');root.replaceChildren();if(!logs.length){root.append(el('p','hint','まだロールされていません。'));return}
- for(const e of logs){
+ const root=$('logs'),visible=visibleLogs();root.replaceChildren();if(!visible.length){root.append(el('p','hint','まだロールされていません。'));return}
+ for(const e of visible){
   const box=el('div','log-entry'),left=el('div'),right=el('div'),line=el('div','log-person');
   line.append(el('span','time',new Date(e.at).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})),document.createTextNode(e.player+(e.private?' 🔒 KPのみ':'')));
   left.append(line,el('div','log-title',e.name),el('div','log-formula',e.formula));if(equation(e))left.append(el('div','log-calc',equation(e)));
@@ -305,7 +427,7 @@ function renderLog(){
  }
 }
 $('roll-form').onsubmit=e=>{e.preventDefault();perform($('action-name').value,$('formula').value)};$('clear-formula').onclick=()=>{$('formula').value='';$('action-name').value='';$('formula-error').textContent='';$('formula').focus()};$('clear-table').onclick=()=>{const wasPrivate=latest?.private;clearTable();if(!wasPrivate)send('table-clear',{})};for(const n of [4,6,8,10,12,20,100])$('quick-dice').append(button('D'+n,'',()=>{$('formula').value='1D'+n;perform($('action-name').value,'1D'+n)}));
-function download(name,obj){const blob=new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}$('export-sheet').onclick=()=>{const a=actor();if(a.editable)download('character.json',a.s)};$('export-log').onclick=()=>download('table-log.json',logs);$('import-sheet').onclick=()=>$('sheet-file').click();$('sheet-file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>2500000)throw Error('キャラシが大きすぎます');const a=actor();if(!a.editable)return;const oldRev=a.s.portraitRev;const next=cleanSheet(JSON.parse(await f.text()));next.portraitRev=Math.max(Date.now(),oldRev+1);const previous={...a.s};Object.assign(a.s,next);if(!persistActor(a,true,{requireSave:true})){Object.assign(a.s,previous);throw Error('保存容量が不足しています')}renderMembers();renderSheet();renderPresets();renderPortraitGallery();toast('読み込みました')}catch(err){toast('読み込み失敗: '+err.message)}finally{e.target.value=''}};
+function download(name,obj){const blob=new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}$('export-sheet').onclick=()=>{const a=actor();if(a.editable)download('character.json',a.s)};$('export-log').onclick=()=>download('table-log.json',visibleLogs());$('import-sheet').onclick=()=>$('sheet-file').click();$('sheet-file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>2500000)throw Error('キャラシが大きすぎます');const a=actor();if(!a.editable)return;const oldRev=a.s.portraitRev;const next=cleanSheet(JSON.parse(await f.text()));next.portraitRev=Math.max(Date.now(),oldRev+1);const previous={...a.s};Object.assign(a.s,next);if(!persistActor(a,true,{requireSave:true})){Object.assign(a.s,previous);throw Error('保存容量が不足しています')}renderMembers();renderSheet();renderPresets();renderPortraitGallery();toast('読み込みました')}catch(err){toast('読み込み失敗: '+err.message)}finally{e.target.value=''}};
 function renderHandout(container,data){
  const card=el('article','handout-card handout-'+data.template);
  if(data.title.trim())card.append(el('h3','',data.title));
@@ -416,7 +538,7 @@ function receive(m){
    const cached=peer.npcPortraits?.get(n.id);if(n.portraitRev!==undefined&&cached?.rev===n.portraitRev)n.portrait=cached.portrait;next.set(n.id,n);
    if(n.portraitRev===undefined)peer.npcPortraits?.delete(n.id);else if(!n.portrait){peer.npcRequests??=new Map();if(Date.now()-(peer.npcRequests.get(n.id)??0)>5000){peer.npcRequests.set(n.id,Date.now());send('npc-portrait-request',{to:m.from,npcId:n.id})}}
   }
-  peer.npcs=next;
+  peer.npcs=next;for(const id of peer.npcPortraits?.keys()??[])if(!next.has(id))peer.npcPortraits.delete(id);for(const id of peer.npcRequests?.keys()??[])if(!next.has(id))peer.npcRequests.delete(id);
   if(view.startsWith('ally:'+m.from+':')){if(!actorFor())view='self';renderSheet()}
  }else if(m.type==='npc-portrait-request'&&m.to===self&&role==='keeper'){
   const n=npcs.find(n=>n.id===m.npcId&&n.ally);const d=n&&projectNPC(n,true);if(d?.portrait)send('npc-portrait',{npcId:n.id,rev:d.portraitRev,portrait:d.portrait});
@@ -426,9 +548,9 @@ function receive(m){
    if((peer.npcPortraits.get(m.npcId)?.rev??-1)>m.rev)return;peer.npcPortraits.set(m.npcId,{rev:m.rev,portrait:data});const n=peer.npcs?.get(m.npcId);if(n&&n.portraitRev===m.rev){n.portrait=data;if(view==='ally:'+m.from+':'+m.npcId)renderPortraitEditor()}
   }
  }else if(m.type==='request'){
-  publishSheet(true);publishNPCs(true);send('snapshot',{to:m.from,scene:role==='keeper'?sceneState:null,logs:shareableLogs(logs)});
+  publishSheet(true);publishNPCs(true);send('snapshot',{to:m.from,scene:role==='keeper'?sceneState:null,logs:shareableLogs(logs.filter(e=>!pendingReveal.has(e.id))),pending:shareableLogs(logs.filter(e=>pendingReveal.has(e.id)).reverse())});
  }else if(m.type==='snapshot'&&m.to===self){
-  if(peer.role==='keeper'&&validScene(m.scene)&&m.scene.ts>sceneState.ts)setScene(m.scene,false);if(Array.isArray(m.logs))m.logs.filter(e=>!e?.private).slice(0,60).forEach(e=>addRoll(e,false));
+  if(peer.role==='keeper'&&validScene(m.scene)&&m.scene.ts>sceneState.ts)setScene(m.scene,false);if(Array.isArray(m.logs))m.logs.filter(e=>!e?.private).slice(0,60).forEach(e=>addRoll(e,false));if(Array.isArray(m.pending))m.pending.filter(e=>!e?.private).slice(0,60).forEach(e=>addRoll(e,true));
  }else if(m.type==='scene'){
   if(peer.role==='keeper'&&validScene(m.scene)&&m.scene.ts>=sceneState.ts)setScene(m.scene,false);
  }else if(m.type==='roll'){if(!m.event?.private)addRoll(m.event,true)}else if(m.type==='table-clear'){clearTable()}

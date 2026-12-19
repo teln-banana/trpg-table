@@ -90,3 +90,27 @@
 .auto-stats button{flex-shrink:0}
 .auto-hint{margin:0 0 8px;line-height:1.5}
 @media(max-width:600px){.dice-table.chained .roll-overlay{padding:0 4px}.dice-table.chained .roll-caption{font-size:11px}.dice-table.chained .roll-player{font-size:10px}}
+
+.skill-point-controls{display:grid;gap:6px;margin:8px 0 12px}
+.skill-point-controls>label{font-size:12px;display:flex;align-items:center;gap:6px}
+.skill-pool-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:8px}
+.skill-pool{display:grid;gap:3px;background:#201e1a;border:1px solid #61543d;padding:8px;border-radius:5px}
+.skill-pool span,.skill-pool small{font-size:10px;color:var(--muted)}
+.skill-pool strong{font-size:18px;font-variant-numeric:tabular-nums;color:#e6c88c}
+.skill-pool strong.result-bad{color:var(--bad)}
+.skill-point-formula{display:grid;gap:4px;font-size:11px;color:var(--muted)}
+.skill-point-formula select{width:100%;font-size:12px}
+#interest-formula{margin:5px 0}
+.skill-row.point-row{grid-template-rows:auto auto;row-gap:4px;padding:8px 0}
+.skill-allocation{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.skill-allocation label{display:grid;gap:3px;font-size:10px;color:var(--muted)}
+.skill-allocation input{min-width:0;width:100%;font-variant-numeric:tabular-nums}
+.skill-value{font-variant-numeric:tabular-nums;font-weight:700;color:#e7cb96;text-align:center}
+.npc-list-row .npc-remove{margin-left:auto;flex-shrink:0;min-width:3.4em}
+.npc-delete-confirm{border:1px solid #925e57;background:#342624;border-radius:5px;padding:12px;color:#eadbd5;line-height:1.6}
+
+.skill-point-toolbar{display:flex;gap:6px;justify-content:space-between;align-items:center;flex-wrap:wrap}
+.skill-point-toolbar label{display:flex;align-items:center;gap:5px;font-size:12px}
+.skill-modifier{grid-column:1/-1;font-size:11px;color:#e8c48d;padding:1px 0}
+.skill-row.point-row{grid-template-rows:none}
+#reset-skill-allocations{margin-top:5px;font-size:11px}
