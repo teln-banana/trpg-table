@@ -51,7 +51,11 @@ export function publicNPCVars(npc){
  for(const sk of npc.skills??[])if(!Object.hasOwn(v,sk.name))v[sk.name]=sk.value;
  return v;
 }
-export const shareableLogs=logs=>logs.filter(e=>!e.private).slice(0,60).map(({actorId,effect,private:secret,...event})=>event);
+function shareableRoll({actorId,effect,private:secret,followup,...event},depth=0){
+ if(!depth&&followup&&!followup.private)event.followup=shareableRoll(followup,1);
+ return event;
+}
+export const shareableLogs=logs=>logs.filter(e=>!e.private).slice(0,60).map(e=>shareableRoll(e));
 // Conservative disclosure guard: a custom, literal predicate or expression
 // involving unavailable values must stay local when the relevant stats are hidden.
 export function npcRollIsPrivate(npc,formula,options={}){

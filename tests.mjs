@@ -24,3 +24,27 @@ test('character handouts show every explicitly public status and never fill priv
  const player=projectPlayer('actor-1',testNPC.sheet);assert.equal(player.characterType,'player');assert.equal(player.stats.CON,89);assert.equal(player.skills[0].name,'秘密技能');assert.equal(Object.hasOwn(player,'custom'),false);
  const shared=cleanScene({kind:'npc',npc:player,ts:10});assert.equal(shared.npc.characterType,'player');assert.equal(shared.npc.stats.INT,78);
 });
+
+import {derivedStats,applyDerived} from './sheet-stats.mjs';
+test('rolled DB is included exactly once in visible calculations',()=>{
+ let values=[4,2];const r=rollFormula('1D6+DB',{DB:'1D4'},()=>values.shift());
+ assert.equal(r.total,6);assert.equal(r.calculation,'4 + 2');assert.deepEqual(r.rolls.map(x=>x.value),[4,2]);
+ values=[4,2];const negative=rollFormula('1D6+DB',{DB:'-1D4'},()=>values.shift());
+ assert.equal(negative.total,2);assert.equal(negative.calculation,'4 - 2');
+ assert.equal(rollFormula('1D6+DB',{DB:'-2'},()=>4).calculation,'4 - 2');
+ assert.equal(rollFormula('2D6+DB*2',{DB:'1D4'},()=>3).calculation,'6 + 3 * 2');
+});
+test('nested private follow-ups never appear in public roll messages or snapshots',()=>{
+ const main={id:'a',total:15,followup:{id:'b',private:true,formula:'1D6+DB',total:8,calculation:'4 + 4'}};
+ assert.deepEqual(shareableLogs([main]),[{id:'a',total:15}]);
+ assert.deepEqual(shareableLogs([{...main,followup:{...main.followup,private:false,actorId:'npc:1'}}]),[{id:'a',total:15,followup:{id:'b',formula:'1D6+DB',total:8,calculation:'4 + 4'}}]);
+ assert.deepEqual(shareableLogs([{...main,private:true}]),[]);
+});
+test('derived stats follow rule edition and preserve depleted current values',()=>{
+ const s={edition:'6',stats:{CON:11,SIZ:14,POW:13,LUCK:0},skills:[{name:'クトゥルフ神話',value:8}],hp:6,hpMax:10,mp:4,mpMax:10,san:42,sanMax:99};
+ assert.deepEqual(derivedStats(s),{hpMax:13,mpMax:13,sanMax:91,initialSAN:65,luck:65});
+ applyDerived(s);assert.equal(s.hp,6);assert.equal(s.mp,4);assert.equal(s.san,42);assert.equal(s.stats.LUCK,65);
+ applyDerived(s,{initial:true});assert.deepEqual([s.hp,s.mp,s.san],[13,13,65]);
+ const prev=derivedStats(s);s.edition='7';s.stats={CON:55,SIZ:70,POW:70,LUCK:30};applyDerived(s,{previous:prev});
+ assert.deepEqual([s.hp,s.hpMax,s.mp,s.mpMax,s.san,s.sanMax,s.stats.LUCK],[12,12,14,14,70,91,30]);
+});
