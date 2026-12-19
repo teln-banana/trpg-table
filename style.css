@@ -114,3 +114,23 @@
 .skill-modifier{grid-column:1/-1;font-size:11px;color:#e8c48d;padding:1px 0}
 .skill-row.point-row{grid-template-rows:none}
 #reset-skill-allocations{margin-top:5px;font-size:11px}
+
+/* Keep base values and signed adjustments side by side in either skill mode. */
+.character-body{container-type:inline-size}
+.skill-head.with-modifier,.skill-row.with-modifier{
+ grid-template-columns:minmax(0,1fr) minmax(42px,16%) minmax(52px,19%) 81px;
+ column-gap:5px
+}
+.skill-head.with-modifier span:not(:first-child){text-align:center;white-space:nowrap}
+.skill-row.with-modifier input[type=number]{appearance:textfield;padding-inline:2px;font-variant-numeric:tabular-nums}
+.skill-row.with-modifier input::-webkit-inner-spin-button,.skill-row.with-modifier input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.skill-row input.skill-offset:not(:placeholder-shown){color:#e8c48d;border-color:#957c52;background:#2a251e}
+.skill-row.with-modifier .skill-actions{justify-content:flex-end}
+.skill-row.with-modifier .skill-name{white-space:normal;overflow-wrap:anywhere}
+.skill-row.with-modifier .skill-modifier{font-variant-numeric:tabular-nums;text-align:center}
+@container (max-width:255px){
+ .skill-head.with-modifier,.skill-row.with-modifier{grid-template-columns:minmax(0,1fr) 37px 46px 68px;column-gap:3px;font-size:12px}
+ .skill-head.with-modifier{font-size:11px}
+ .skill-row.with-modifier .skill-actions{gap:0}
+ .skill-row.with-modifier button{padding-inline:2px;font-size:11px}
+}

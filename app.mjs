@@ -215,16 +215,42 @@ $('reset-skill-allocations').onclick=()=>{
 };
 function renderSkills(a){
  const s=a.s,editable=a.editable,points=editable&&s.skillPointMode,root=$('skills');
+ $('skill-head').classList.toggle('with-modifier',editable);
+ $('modifier-heading').hidden=!editable;
  renderSkillBudget(a);root.replaceChildren();if(!Array.isArray(s.skills))root.append(el('p','hint','技能は非公開です。'));
  for(const [i,sk] of (s.skills??[]).entries()){
   const row=el('div',points?'skill-row point-row':'skill-row'),name=el('span','skill-name',sk.name);name.title=sk.name;
-  const value=points?el('output','skill-value',String(sk.value)):number(sk.value,0,100,v=>{sk.value=v;delete sk.base;delete sk.occupation;delete sk.interest;delete sk.baseAuto;persistActor(a);if(s.autoComplete||sk.modifier)renderSheet();else renderPresets()},sk.name+' 技能値');
+  const value=points?el('output','skill-value',String(sk.value)):number(sk.value,0,100,v=>{sk.value=v;delete sk.base;delete sk.occupation;delete sk.interest;delete sk.baseAuto;persistActor(a);if(s.autoComplete&&mythosSkill(sk.name))renderSheet();else showModifier()},sk.name+' 技能値');
   if(points)value.setAttribute('aria-label',sk.name+' 技能値');else value.disabled=!editable;
-  const actions=el('div','skill-actions'),roll=button('⬡ ロール','outline-gold',()=>{const preset=presetsFor(s).find(p=>p.formula==='1D100<='+sk.name&&(p.success||p.failure));perform(sk.name,'1D100<='+effectiveSkillValue(sk),preset??{}, {actorId:a.id,skill:true})}),edit=button('⋯','edit',()=>skillDialog(i));roll.disabled=!a.rollable;edit.disabled=!editable;actions.append(roll,edit);row.append(name,value,actions);
-  const modifier=el('div','skill-modifier');const showModifier=()=>{
-   modifier.hidden=!sk.modifier;
-   modifier.textContent='一時補正 '+(sk.modifier>0?'+':'')+(sk.modifier??0)+' → 判定 '+effectiveSkillValue(sk)+'%';
-  };showModifier();row.append(modifier);
+  const actions=el('div','skill-actions'),roll=button('⬡ ロール','outline-gold',()=>{const preset=presetsFor(s).find(p=>p.formula==='1D100<='+sk.name&&(p.success||p.failure));perform(sk.name,'1D100<='+effectiveSkillValue(sk),preset??{}, {actorId:a.id,skill:true})}),edit=button('⋯','edit',()=>skillDialog(i));roll.disabled=!a.rollable;edit.disabled=!editable;actions.append(roll,edit);
+  row.append(name,value);
+  const preview=el('div','skill-modifier');
+  preview.hidden=true;
+  const showModifier=(amount=sk.modifier??0)=>{
+   preview.hidden=!amount;
+   if(!amount)return;
+   const effective=effectiveSkillValue({...sk,modifier:amount});
+   preview.textContent=sk.value+(amount>0?' + ':' − ')+Math.abs(amount)+' → 判定 '+effective+'%';
+  };
+  if(editable){
+   row.classList.add('with-modifier');
+   const modifier=number(sk.modifier||'',-100,100,v=>{
+    sk.modifier=cleanSkillModifier(v);
+    modifier.value=sk.modifier||'';
+    showModifier();
+    persistActor(a);
+    renderSkillBudget(a);
+   },sk.name+' 一時補正');
+   modifier.className='skill-offset';
+   modifier.placeholder='±0';
+   modifier.title='判定値に加算（−100〜100）。空欄または0で解除';
+   modifier.oninput=()=>showModifier(cleanSkillModifier(modifier.value));
+   modifier.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();modifier.blur()}};
+   modifier.onblur=()=>{modifier.value=sk.modifier||'';showModifier()};
+   row.append(modifier);
+   showModifier();
+  }
+  row.append(actions,preview);
   if(points){
    const allocation=el('div','skill-allocation');
    for(const [key,label] of [['base','初期値'],['occupation','職業'],['interest','興味']]){
@@ -326,8 +352,6 @@ function skillDialog(i=-1){
  openDialog(old?'技能を編集':'技能を追加','保存',()=>{
   const name=field('技能名',old?.name??''),value=field(points?'初期値':'技能値',points?(old?.base??0):(old?.value??0),'number');
   value.min=0;value.max=100;
-  const temp=field('一時補正（±）',old?.modifier??0,'number');temp.min=-100;temp.max=100;
-  $('dialog-content').append(el('p','hint','判定値だけを一時的に変更します。0に戻すと補正解除。技能ポイントは消費しません。'));
   let automatic=points&&(!old||!!old.baseAuto);
   if(points){
    const data=el('datalist');data.id='skill-name-suggestions';for(const n of SKILL_SUGGESTIONS)data.append(new Option(n,n));name.setAttribute('list',data.id);$('dialog-content').append(data);
@@ -344,7 +368,7 @@ function skillDialog(i=-1){
     if(base+occupation+interest>100)throw Error('初期値と配分の合計は100以下にしてください');
     obj={name:n,base,occupation,interest,baseAuto:automatic&&initialSkillValue(s,n)===base,value:base+occupation+interest}
    }
-   obj.modifier=cleanSkillModifier(temp.value);if(old)s.skills[i]=obj;else s.skills.push(obj);persistActor(a);renderSheet()
+   obj.modifier=old?.modifier??0;if(old)s.skills[i]=obj;else s.skills.push(obj);persistActor(a);renderSheet()
   }
  })
 }
