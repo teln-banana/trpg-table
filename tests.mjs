@@ -112,3 +112,29 @@ test('keeper edit signature binds the room creator, recipient, edit ID and chang
   assert.equal(await verifyEdit(kp.publicKey,{...edit,...change}),false);
  }
 });
+
+import {damageBonusToggle} from './dice.mjs';
+test('DB button preserves weapon dice and flat modifiers across saves and toggles',()=>{
+ for(const base of ['1D8+2','1D6','2D4-1','(1D6+1)*2','STR','DB技能']){
+  const on=damageBonusToggle(base);
+  assert.deepEqual(on,{active:false,next:base+'+DB'});
+  assert.deepEqual(damageBonusToggle(on.next),{active:true,next:base});
+ }
+ assert.equal(damageBonusToggle('1D6 ＋ ｄｂ').next,'1D6');
+ assert.equal(damageBonusToggle('db').next,'');
+});
+test('DB button leaves comparisons and complex manual DB expressions unchanged',()=>{
+ for(const f of ['1D100<=近接戦闘','1D100＜＝80','1D6==4','1D6+DB/2','db+1D6','1D6-(DB)','', '1'.repeat(178)]){
+  const state=damageBonusToggle(f);
+  assert.equal(state.next,undefined);assert.ok(state.reason);
+ }
+ assert.equal(damageBonusToggle('1D6+DB/2').active,true);
+});
+test('same weapon formula uses current actor DB exactly once including zero and negative DB',()=>{
+ const weapon=damageBonusToggle('1D8+2').next;
+ for(const [ed,str,siz,total,count] of [['7',75,65,8,2],['7',50,65,5,1],['7',20,25,3,1],['6',6,7,2,2]]){
+  const r=rollFormula(weapon,{DB:damageBonus(ed,str,siz)},()=>3);
+  assert.equal(r.total,total);assert.equal(r.rolls.length,count);
+ }
+ assert.throws(()=>rollFormula(weapon,publicNPCVars(projectNPC(testNPC,false)),()=>1),/未登録/);
+});

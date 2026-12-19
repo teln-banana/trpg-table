@@ -11,3 +11,22 @@ export function evaluate(source,variables={},rng=randomInt,depth=0){
 export function rollFormula(source,vars={},rng=randomInt){const parts=String(source).normalize('NFKC').split(/(<=|>=|==|<|>)/);if(parts.length!==1&&parts.length!==3)throw Error('比較式は1つまで');const r=evaluate(parts[0],vars,rng);if(parts.length===1)return{...r,target:null,operator:null,success:null};const target=evaluate(parts[2],vars,rng);if(target.rolls.length)throw Error('目標値にダイスは使えません');const op=parts[1],v=r.total,b=target.total;return{...r,target:b,operator:op,success:op==='<='?v<=b:op==='>='?v>=b:op==='<'?v<b:op==='>'?v>b:v===b}}
 export function level(result,edition){if(result.success===null)return '';if(result.operator!=='<='||result.rolls.length!==1||result.rolls[0].sides!==100||result.total!==result.rolls[0].value||edition!=='7')return result.success?'成功':'失敗';const r=result.total,s=result.target;if(r===1)return 'クリティカル';if(r===100||(s<50&&r>=96))return 'ファンブル';if(r<=Math.floor(s/5))return 'イクストリーム成功';if(r<=Math.floor(s/2))return 'ハード成功';return r<=s?'成功':'失敗'}
 export function damageBonus(edition,str,siz){const sum=Number(str)+Number(siz);if(edition==='6'){if(sum<=12)return '-1D6';if(sum<=16)return '-1D4';if(sum<=24)return '0';if(sum<=32)return '1D4';return `${Math.floor((sum-41)/16)+2}D6`}if(sum<=64)return '-2';if(sum<=84)return '-1';if(sum<=124)return '0';if(sum<=164)return '1D4';return `${Math.floor((sum-205)/80)+2}D6`}
+
+// The formula is the saved state. Only toggle an additive suffix, leaving
+// hand-written expressions (e.g. DB/2) and hit checks untouched.
+export function damageBonusToggle(source){
+ const raw=source.trim(),f=raw.normalize('NFKC').replace(/\s+/g,'');
+ const hasDB=(f.match(/[\p{L}_][\p{L}\p{N}_]*/gu)??[]).some(k=>k.toUpperCase()==='DB');
+ if(/[<>=]/.test(f))return {active:hasDB,reason:'命中判定には加算できません。成功後の式に付けてください'};
+ if(hasDB){
+  if(/^db$/i.test(f))return {active:true,next:''};
+  if(/[\p{L}\p{N}_)]\+db$/iu.test(f)){
+   const plus=Math.max(raw.lastIndexOf('+'),raw.lastIndexOf('＋'));
+   if(plus>=0)return {active:true,next:raw.slice(0,plus).trimEnd()};
+  }
+  return {active:true,reason:'式にDBが含まれています。変更するには式を直接編集してください'};
+ }
+ if(!f)return {active:false,reason:'先にダメージ式を入力してください'};
+ if(raw.length+3>180)return {active:false,reason:'DBを含めて180文字以内で入力してください'};
+ return {active:false,next:raw+'+DB'};
+}

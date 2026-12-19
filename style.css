@@ -160,3 +160,10 @@
 .kp-vitals input:not([type=checkbox]),.kp-abilities input:not([type=checkbox]){padding:5px 4px}
 @media(max-width:760px){.scene-section:has(.portrait-gallery:not([hidden])){height:447px}.portrait-tile{flex-basis:106px}}
 @media(min-width:761px){.scene-section:has(.portrait-gallery:not([hidden])){min-height:360px}.stage:has(.portrait-gallery:not([hidden])){overflow-y:auto}.stage:has(.portrait-gallery:not([hidden])) .table-section{min-height:325px}}
+
+/* Keep the formula visible alongside the character's current bonus. */
+.db-formula{display:flex;align-items:flex-end;gap:7px}
+.db-formula .field{min-width:0;flex:1}
+.db-toggle{flex:none;font-size:12px;color:var(--gold);height:35px;padding:0 7px;font-variant-numeric:tabular-nums}
+.dialog-content .db-toggle{height:38px}
+.db-toggle[aria-pressed=true]{background:#423828;border-color:var(--gold);color:#ffe5ae}

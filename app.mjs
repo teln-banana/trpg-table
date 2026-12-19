@@ -1,5 +1,5 @@
 import {VITALS,ABILITIES,portraitVitals,writableStat,statValue,statLabel,patchedSheet,createKeeperKeys,signEdit,verifyEdit,validPublicKey} from './player-stats.mjs?v=vitals1';
-import {rollFormula,level,damageBonus} from './dice.mjs?v=rollchain1';
+import {rollFormula,level,damageBonus,damageBonusToggle} from './dice.mjs?v=weapondb1';
 import {derivedStats,applyDerived} from './sheet-stats.mjs?v=rollchain1';
 import {OCCUPATION_STATS,cleanOccupationStat,SKILL_SUGGESTIONS,initialSkillValue,skillBudget,cleanSkillPoints,recalcSkillPoints,activateSkillPoints,setSkillAllocation,mythosSkill,cleanSkillModifier,effectiveSkillValue,publicSkills} from './skill-points.mjs?v=skillpoints1';
 import {DiceRenderer} from './render-dice.mjs?v=f783d50';
@@ -84,7 +84,10 @@ function persistActor(a=actor(),withPortrait=false,{requireSave=false}={}){
  refreshCharacterHandout(a);
  if(a.npc){clearTimeout(npcTimer);npcTimer=setTimeout(()=>publishNPCs(),200);if(withPortrait)publishNPCs(true)}
  else{clearTimeout(sheetSendTimer);sheetSendTimer=setTimeout(()=>publishSheet(),250);if(withPortrait)publishSheet(true)}
- if(view===a.id)$('db').textContent=actorVars(a).DB??'非公開';
+ if(view===a.id){
+  $('db').textContent=actorVars(a).DB??'非公開';
+  refreshRollDB();
+ }
  renderPortraitGallery();return true;
 }
 function currentPortrait(){return actor().s.portrait??''}
@@ -229,6 +232,7 @@ function renderSheet(){
  }
  $('roll-actor').textContent=a.rollable?'ロール対象：'+s.name:'ロール対象：自分（他PLのシート閲覧中）';
  $('secret-roll-label').hidden=role!=='keeper';
+ refreshRollDB();
  renderPresets()
 }
 function renderSkillBudget(a){
@@ -427,7 +431,55 @@ function skillDialog(i=-1){
  })
 }
 $('add-skill').onclick=()=>skillDialog();
-function presetDialog(p){const a=rollActor();if(!a.editable)return;const sh=a.s;const custom=p&&!p.id.startsWith('base-');openDialog(custom?'プリセットを編集':p?'プリセットをコピー':'プリセットを追加','保存',()=>{const n=field('行動名',p?.name??''),f=field('判定・計算式',p?.formula??'1D100'),s=field('成功後の式（任意）',p?.success??'','text','例：1D6+DB'),r=field('失敗後の式（任意）',p?.failure??'','text','例：1D3');$('dialog-content').append(el('p','notice','追加の計算式は対応する判定結果が出た後、自動で隣にロールします。実際の命中・効果の適用はKPが判断してください。'));if(custom)$('dialog-content').append(button('プリセットを削除','danger',()=>{sh.custom=sh.custom.filter(x=>x.id!==p.id);persistActor(a);renderPresets();$('dialog').close()}));return()=>{if(!n.value.trim())throw Error('行動名を入力してください');rollFormula(f.value,vars(sh),()=>1);if(s.value.trim())rollFormula(s.value,vars(sh),()=>1);if(r.value.trim())rollFormula(r.value,vars(sh),()=>1);const obj={id:custom?p.id:uid(),name:txt(n.value.trim(),50),formula:txt(f.value,180),success:txt(s.value,180),failure:txt(r.value,180)};if(custom)sh.custom=sh.custom.map(x=>x.id===p.id?obj:x);else sh.custom.push(obj);persistActor(a);renderPresets()}})}$('add-preset').onclick=()=>presetDialog();
+function attachDBButton(input,getActor){
+ const label=input.closest('label'),row=el('div','db-formula'),name=label.textContent.trim();
+ const toggle=button('','db-toggle',()=>{
+  const state=damageBonusToggle(input.value);
+  if(state.reason||actorVars(getActor()).DB===undefined)return;
+  input.value=state.next;
+  input.dispatchEvent(new Event('input',{bubbles:true}));
+ });
+ label.before(row);row.append(label,toggle);
+ function refresh(){
+  const db=actorVars(getActor()).DB,state=damageBonusToggle(input.value);
+  toggle.disabled=db===undefined||!!state.reason;
+  toggle.textContent=db===undefined?'DB 非公開':(state.active?'✓ DB':'＋ DB')+'（'+db+'）';
+  toggle.title=db===undefined?'このNPCのDBは非公開です':state.reason||(state.active?'ダメージボーナスを外す':'ダメージボーナスを加算');
+  toggle.setAttribute('aria-label',name+'のダメージボーナス（'+(db??'非公開')+'）');
+  toggle.setAttribute('aria-pressed',String(state.active));
+ }
+ input.addEventListener('input',refresh);
+ refresh();
+ return refresh
+}
+const refreshRollDB=attachDBButton($('formula'),rollActor);
+function presetDialog(p){
+ const a=rollActor();if(!a.editable)return;
+ const sh=a.s,custom=p&&!p.id.startsWith('base-');
+ openDialog(custom?'プリセットを編集':p?'プリセットをコピー':'プリセットを追加','保存',()=>{
+  const root=$('dialog-content'),n=field('行動名',p?.name??'');
+  const f=field('判定・計算式',p?.formula??'1D100');
+  attachDBButton(f,()=>a);
+  const s=field('成功後の式（任意）',p?.success??'','text','例：1D6');
+  attachDBButton(s,()=>a);
+  const r=field('失敗後の式（任意）',p?.failure??'','text','例：1D3');
+  root.append(el('p','notice','武器の例　判定に「1D100<=近接戦闘」、成功後に「1D6」を入力し、隣の「＋ DB」でダメージボーナスを加算できます。追加ロールは判定結果の後に表示されます。'));
+  if(custom)root.append(button('プリセットを削除','danger',()=>{
+   sh.custom=sh.custom.filter(x=>x.id!==p.id);persistActor(a);renderPresets();$('dialog').close()
+  }));
+  return()=>{
+   if(!n.value.trim())throw Error('行動名を入力してください');
+   const check=rollFormula(f.value,vars(sh),()=>1);
+   if(check.success===null&&(s.value.trim()||r.value.trim()))throw Error('追加ロールには「1D100<=近接戦闘」などの判定式が必要です。ダメージだけ振る場合は「判定・計算式」に入力してください。');
+   if(s.value.trim())rollFormula(s.value,vars(sh),()=>1);
+   if(r.value.trim())rollFormula(r.value,vars(sh),()=>1);
+   const obj={id:custom?p.id:uid(),name:txt(n.value.trim(),50),formula:txt(f.value,180),success:txt(s.value,180),failure:txt(r.value,180)};
+   if(custom)sh.custom=sh.custom.map(x=>x.id===p.id?obj:x);else sh.custom.push(obj);
+   persistActor(a);renderPresets()
+  }
+ })
+}
+$('add-preset').onclick=()=>presetDialog();
 function perform(name,formula,preset={},opts={}){
  try{
   const a=opts.actorId?actorFor(opts.actorId):rollActor();if(!a?.rollable)throw Error('このキャラクターのロールはできません');
@@ -504,7 +556,7 @@ function renderLog(){
   box.title=e.rolls.map(r=>`D${r.sides}: ${r.value}`).join(', ');root.append(box)
  }
 }
-$('roll-form').onsubmit=e=>{e.preventDefault();perform($('action-name').value,$('formula').value)};$('clear-formula').onclick=()=>{$('formula').value='';$('action-name').value='';$('formula-error').textContent='';$('formula').focus()};$('clear-table').onclick=()=>{const wasPrivate=latest?.private;clearTable();if(!wasPrivate)send('table-clear',{})};for(const n of [4,6,8,10,12,20,100])$('quick-dice').append(button('D'+n,'',()=>{$('formula').value='1D'+n;perform($('action-name').value,'1D'+n)}));
+$('roll-form').onsubmit=e=>{e.preventDefault();perform($('action-name').value,$('formula').value)};$('clear-formula').onclick=()=>{$('formula').value='';refreshRollDB();$('action-name').value='';$('formula-error').textContent='';$('formula').focus()};$('clear-table').onclick=()=>{const wasPrivate=latest?.private;clearTable();if(!wasPrivate)send('table-clear',{})};for(const n of [4,6,8,10,12,20,100])$('quick-dice').append(button('D'+n,'',()=>{$('formula').value='1D'+n;refreshRollDB();perform($('action-name').value,'1D'+n)}));
 function download(name,obj){const blob=new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}$('export-sheet').onclick=()=>{const a=actor();if(a.editable)download('character.json',a.s)};$('export-log').onclick=()=>download('table-log.json',visibleLogs());$('import-sheet').onclick=()=>$('sheet-file').click();$('sheet-file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>2500000)throw Error('キャラシが大きすぎます');const a=actor();if(!a.editable)return;const oldRev=a.s.portraitRev;const next=cleanSheet(JSON.parse(await f.text()));next.portraitRev=Math.max(Date.now(),oldRev+1);const previous={...a.s};Object.assign(a.s,next);if(!persistActor(a,true,{requireSave:true})){Object.assign(a.s,previous);throw Error('保存容量が不足しています')}renderMembers();renderSheet();renderPresets();renderPortraitGallery();toast('読み込みました')}catch(err){toast('読み込み失敗: '+err.message)}finally{e.target.value=''}};
 function renderHandout(container,data){
  const card=el('article','handout-card handout-'+data.template);
@@ -647,7 +699,7 @@ async function receivePlayerEdit(m){
   if(!save('table-sheet-v1',next)){reply('storage');toast('保存容量不足のため変更を反映できませんでした');return}
   Object.assign(sheet,next);
   clearTimeout(sheetSendTimer);publishSheet();
-  if(view==='self')renderSheet();
+  if(view==='self')renderSheet();else refreshRollDB();
   renderPortraitGallery();reply('saved');toast('KPが変更しました　'+summary)
  }catch{reply('conflict')}
 }
