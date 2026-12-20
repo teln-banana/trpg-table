@@ -884,3 +884,20 @@ body .skill-head.with-modifier,body .skill-row.with-modifier{grid-template-colum
  .book-nav{gap:8px}
  .book-folio{font-size:11px}
 }
+
+#roll-pane .heading{flex-wrap:wrap;gap:5px;padding-block:6px}
+#roll-pane .heading h2{margin-right:auto}
+#roll-pane .heading .compact{padding-inline:7px}
+@media(min-width:761px) and (max-width:950px){
+ #roll-pane .heading{gap:3px}
+ #roll-pane .heading h2 .icon{display:none}
+ #roll-pane .heading .compact{font-size:11px;padding-inline:4px}
+}
+#watch-reason{color:var(--gold);font-size:13px;line-height:1.6;margin-bottom:12px}
+.import-controls{display:flex;align-items:center;gap:12px}
+.import-controls .hint{overflow-wrap:anywhere;min-width:0}
+.import-preview{display:grid;gap:7px;padding:13px;border:1px solid var(--line);border-radius:6px;background:var(--input);overflow-wrap:anywhere;font-size:14px;line-height:1.65}
+.import-preview .hint{line-height:1.6}
+.import-preview summary{cursor:pointer;color:var(--gold)}
+.import-stats,.import-skills{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.import-skills{max-height:145px;overflow:auto}

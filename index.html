@@ -1,4 +1,4 @@
-<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#1c1d20"><title>TABLE / 卓</title><link rel="stylesheet" href="style.css?v=book1"></head><body>
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#1c1d20"><title>TABLE / 卓</title><link rel="stylesheet" href="style.css?v=access1"></head><body>
 <header class="top">
 <div class="brand"><span class="brandicon" data-icon="d20"></span>TABLE / 卓</div>
 <div class="room-info"><span id="connection" class="status"><i></i> オフライン</span><span id="room-label"></span><span id="member-count"></span></div><span class="tagline">TRPG オンラインセッションツール</span>
@@ -67,7 +67,7 @@
 <div id="skills"></div>
 <div class="sheet-tools">
 <button id="export-sheet">JSON保存</button>
-<button id="import-sheet">読み込み</button><input type="file" id="sheet-file" accept="application/json,.json" hidden></div></div>
+<button id="import-sheet" title="JSON・いあきゃらの読み込み">読み込み</button><input type="file" id="sheet-file" accept="application/json,.json,text/plain,.txt" hidden></div></div>
 </aside>
 <section id="stage-pane" class="stage pane">
 <div class="scene-section">
@@ -120,12 +120,14 @@
  <div class="heading">
 <h2 data-icon="eye">観戦中</h2>
 <button class="compact outline-gold" id="watch-chat" type="button">チャットを開く</button></div>
+ <p class="notice" id="watch-reason" hidden></p>
  <label class="field">観戦名<input id="watch-name" maxlength="24" autocomplete="off"></label>
  <p class="hint">チャットとリアクションに使う名前です。自分のキャラシは共有されません。</p>
 </section>
 <section class="right-section roll-section" id="roll-pane">
 <div class="heading">
 <h2 data-icon="die">ダイスロール</h2>
+<button class="compact" id="watch-access" hidden>観戦管理</button>
 <button class="compact" id="roll-access" hidden>ロール制限</button></div><p id="roll-notice" hidden role="status"></p>
 <div class="roll-context"><span class="actor-info" data-icon="person">ロール対象<span id="roll-actor">探索者</span></span>
 <label id="secret-roll-label" class="small" hidden><input id="secret-roll" type="checkbox"> KPのみ</label></div>
@@ -186,4 +188,4 @@
 <button class="gold" type="submit" id="dialog-submit">OK</button></div><p class="error" id="dialog-error"></p>
 </form>
 </dialog>
-<script type="module" src="app.mjs?v=book1"></script></body></html>
+<script type="module" src="app.mjs?v=access1"></script></body></html>

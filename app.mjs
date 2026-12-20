@@ -1,8 +1,9 @@
+import {parseSheet} from './iachara.mjs?v=access1';
 import {setupBooks,renderBook} from './book.mjs?v=book1';
 import {icon,setupUI} from './ui.mjs?v=nocturne1';
 import {MAX_STORED,MAX_SHOWN,cleanLibrary,cleanBoard,cleanMaterial,withMaterial,materialLabel,materialType} from './materials.mjs?v=book1';
 import {maySend,invitation,invitationURL,observerName} from './watch.mjs?v=watch1';
-import {cleanRules,validSeat,blockedBy} from './table-rules.mjs?v=table2';
+import {cleanRules,validSeat,blockedBy,forcedObserver,playerRole} from './table-rules.mjs?v=access1';
 import {sanityBand,shockFormula,sanityCheck} from './checks.mjs?v=table2';
 import {setupChat} from './chat-ui.mjs?v=chat1';
 import {VITALS,ABILITIES,portraitVitals,writableStat,statValue,statLabel,patchedSheet,createKeeperKeys,signEdit,verifyEdit,validPublicKey,signRules,verifyRules} from './player-stats.mjs?v=table2';
@@ -397,25 +398,34 @@ function renderSkills(a){
  }
 }
 function rollActor(){const a=actor();return a.rollable?a:actorFor('self')}
+// Browser identity is random per room. It is independent of names and per-tab roll controls.
+let playerKey='',lockNames=new Map();
 let seat='',rules={rev:0,all:false,blocked:[],presets:[]},rulesKey='';
 function restoreControls(){
  let saved;
  try{saved=JSON.parse(sessionStorage.getItem('table-controls'))}catch{}
  if(saved?.room!==room)saved=null;
  seat=validSeat(saved?.seat)?saved.seat:uid();
+ if(role==='player'){
+  const key='table-player-'+room.slice(0,20),cached=load(key,null);
+  playerKey=validSeat(cached)?cached:validSeat(saved?.playerKey)?saved.playerKey:uid();
+  if(!save(key,playerKey))toast('ブラウザに参加情報を保存できませんでした')
+ }else playerKey='';
  const prior=role==='keeper'?cleanRules(saved?.rules):null;
- rules={rev:prior?.rev??0,all:prior?.all??false,blocked:prior?.blocked??[],presets:[]};
+ lockNames=new Map((prior?.locks??[]).map(key=>[key,txt(saved?.names?.[key],40)||'PL']));
+ rules={rev:prior?.rev??0,all:prior?.all??false,blocked:prior?.blocked??[],locks:prior?.locks??[],presets:[]};
+ if(playerKey)role=playerRole(rules,playerKey);
  rulesKey='';saveControls()
 }
 function saveControls(){
- try{sessionStorage.setItem('table-controls',JSON.stringify({room,seat,rules:{...rules,presets:[]}}))}catch{}
+ try{sessionStorage.setItem('table-controls',JSON.stringify({room,seat,playerKey,names:Object.fromEntries(lockNames),rules:{...rules,presets:[]}}))}catch{}
 }
 function rollDisabled(){
  return watching()||!!room&&role==='player'&&(!rules.rev||blockedBy(rules,seat))
 }
 function renderControls(){
  const disabled=rollDisabled(),manager=room&&role==='keeper';
- $('roll-access').hidden=!manager;
+ $('roll-access').hidden=$('watch-access').hidden=!manager;
  $('roll-access').textContent=rules.all?'全員禁止中':'ロール制限';
  const note=$('roll-notice');
  note.hidden=!disabled;
@@ -426,7 +436,7 @@ function renderControls(){
 }
 async function publishRules(force=false){
  if(!room||role!=='keeper'||!keeperKeys||suspended)return;
- const key=JSON.stringify([rules.all,rules.blocked,sheet.custom]);
+ const key=JSON.stringify([rules.all,rules.blocked,rules.locks,sheet.custom]);
  if(key!==rulesKey){
   rulesKey=key;
   rules={...rules,rev:Math.max(Date.now(),rules.rev+1),presets:sheet.custom.map(p=>({...p}))};
@@ -445,9 +455,72 @@ async function receiveRules(m){
  const next=cleanRules(m.rules);
  if(!next||next.rev<=rules.rev||!room||session!==self||suspended||role==='keeper')return;
  const was=rollDisabled(),ready=rules.rev>0;
- rules=next;renderPresets();
+ rules=next;
+ syncPeerLocks();
+ if(playerKey){
+  const nextRole=playerRole(rules,playerKey);
+  if(role!==nextRole){
+   role=nextRole;
+   if(watching()){
+    if($('dialog').open)$('dialog').close();
+    clearTimeout(sheetSendTimer);
+    if(!$('watch-name').value)$('watch-name').value=sheet.name.slice(0,24)
+   }
+   view='self';uiRoom(true);send('pulse',{});publishSheet(true);
+   if(ready)toast(watching()?'KPが観戦に切り替えました':'観戦固定が解除され、PLに戻りました');
+   return
+  }
+  showWatchReason()
+ }
+ renderPresets();
  if(ready&&was!==rollDisabled())toast(rollDisabled()?'KPがロールを一時停止しました':'ロールできるようになりました')
 }
+function showWatchReason(){
+ const note=$('watch-reason');
+ note.hidden=!playerKey||!watching();
+ note.textContent=rules.rev?'KPが観戦に固定しています。解除されるとPLに戻ります。':'KPに参加設定を確認中です。'
+}
+function syncPeerLocks(){
+ for(const p of peers.values()){
+  if(!p.playerKey)continue;
+  const locked=forcedObserver(rules,p.playerKey);
+  if(locked){
+   p.role='spectator';
+   delete p.sheet;delete p.portrait;delete p.portraitRev;delete p.canReceiveStats
+  }else if(p.forced)p.role='player';
+  p.forced=locked
+ }
+ renderMembers()
+}
+$('watch-access').onclick=()=>{
+ if(!room||role!=='keeper')return;
+ openDialog('観戦管理','卓に反映',()=>{
+  const root=$('dialog-content'),choices=new Map(),online=new Map();
+  root.append(el('p','notice','チェックしたPLを観戦に固定します。チャット・リアクションは使えます。チェックを外すとPLに戻ります。'));
+  for(const p of peers.values()){
+   if(p.playerKey)online.set(p.playerKey,p.sheet?.name||lockNames.get(p.playerKey));
+   else if(p.role==='player'&&p.sheet)root.append(el('p','hint',p.sheet.name+' は更新が必要です。再読み込みを案内してください。'))
+  }
+  for(const key of new Set([...rules.locks,...online.keys()])){
+   const name=online.get(key)||lockNames.get(key);
+   if(!name)continue;
+   const label=el('label','access-item'),box=el('input');
+   box.type='checkbox';box.checked=forcedObserver(rules,key);
+   label.append(box,el('span','',name+' ・ '+key.slice(0,5)+(online.has(key)?'':'（退出中）')));
+   choices.set(key,{box,name});root.append(label)
+  }
+  if(!choices.size)root.append(el('p','hint','管理できるPLはいません。'));
+  root.append(el('p','hint','同じブラウザの別タブや再参加にも適用されます。別の端末・ブラウザは別の参加者として扱います。'));
+  return()=>{
+   if(!room||role!=='keeper')return;
+   const names=new Map();
+   for(const [key,{box,name}] of choices)if(box.checked)names.set(key,name);
+   if(names.size>256)throw Error('観戦に固定できるのは256人までです');
+   lockNames=names;rules={...rules,locks:[...names.keys()]};
+   syncPeerLocks();publishRules(true);toast('観戦設定を更新しました')
+  }
+ })
+};
 $('roll-access').onclick=()=>{
  if(!room||role!=='keeper')return;
  openDialog('参加者のロール制限','卓に反映',()=>{
@@ -774,7 +847,73 @@ function renderLog(){
  }
 }
 $('roll-form').onsubmit=e=>{e.preventDefault();perform($('action-name').value,$('formula').value)};$('clear-formula').onclick=()=>{$('formula').value='';refreshRollDB();$('action-name').value='';$('formula-error').textContent='';$('formula').focus()};$('clear-table').onclick=()=>{if(rollDisabled())return;const wasPrivate=latest?.private;clearTable();if(!wasPrivate)send('table-clear',{})};for(const n of [4,6,8,10,12,20,100])$('quick-dice').append(button('D'+n,'',()=>{$('formula').value='1D'+n;refreshRollDB();perform($('action-name').value,'1D'+n)}));
-function download(name,obj){const blob=new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}$('export-sheet').onclick=()=>{const a=actor();if(a.editable)download('character.json',a.s)};$('export-log').onclick=()=>download('table-log.json',visibleLogs());$('import-sheet').onclick=()=>$('sheet-file').click();$('sheet-file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>2500000)throw Error('キャラシが大きすぎます');const a=actor();if(!a.editable)return;const oldRev=a.s.portraitRev;const next=cleanSheet(JSON.parse(await f.text()));next.portraitRev=Math.max(Date.now(),oldRev+1);const previous={...a.s};Object.assign(a.s,next);if(!persistActor(a,true,{requireSave:true})){Object.assign(a.s,previous);throw Error('保存容量が不足しています')}renderMembers();renderSheet();renderPresets();renderPortraitGallery();toast('読み込みました')}catch(err){toast('読み込み失敗: '+err.message)}finally{e.target.value=''}};
+function download(name,obj){const blob=new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}$('export-sheet').onclick=()=>{const a=actor();if(a.editable)download('character.json',a.s)};$('export-log').onclick=()=>download('table-log.json',visibleLogs());
+$('import-sheet').onclick=()=>{
+ const a=actor();
+ if(!editableActor(a))return;
+ openDialog('キャラシを読み込む','反映する',()=>{
+  const root=$('dialog-content'),file=$('sheet-file'),preview=el('div','import-preview');
+  const choose=button('ファイルを選択','outline-gold',()=>file.click());
+  const input=el('textarea');
+  input.rows=3;input.maxLength=2500000;
+  input.setAttribute('aria-label','キャラシの貼り付け');
+  input.placeholder='いあきゃらのTXT全文、または「ココフォリア駒出力」をここに貼り付け';
+  input.spellcheck=false;
+  const info=el('span','hint','TXT / JSON');
+  const controls=el('div','import-controls');controls.append(choose,info);
+  const target=el('p','notice','「'+a.s.name+'」のキャラシを上書きします。必要なら先にJSON保存してください。');
+  preview.setAttribute('aria-live','polite');preview.hidden=true;
+  root.append(el('p','notice','いあきゃらのテキスト出力（6版・7版）、ココフォリア用の駒、TABLEの保存データに対応しています。'),controls,input,preview,target);
+  let pending=null,version=0;
+  const reset=()=>{
+   version++;pending=null;preview.replaceChildren();preview.hidden=true;
+   $('dialog-error').textContent=''
+  };
+  const parse=source=>{
+   if(!source.trim())return;
+   try{
+    const result=parseSheet(source),s=cleanSheet(result.sheet);
+    preview.hidden=false;
+    preview.append(el('span','hint',result.format),el('strong','',s.name+'　'+s.edition+'版'),
+     el('div','import-vitals',['hp','san','mp'].map(k=>k.toUpperCase()+' '+s[k]+'/'+s[k+'Max']).join('　')),
+     el('div','import-stats',Object.entries(s.stats).map(([k,v])=>k+'\u00a0'+v).join('　')));
+    const details=el('details');
+    details.append(el('summary','','技能 '+s.skills.length+'件'),el('div','import-skills',s.skills.map(sk=>sk.name+' '+sk.value).join('　')));
+    preview.append(details);
+    if(!result.native)preview.append(el('p','hint','立ち絵とプリセットは現在のものを残します。メモ・所持品・画像は取り込みません。'));
+    for(const note of result.notes)preview.append(el('p','hint',note));
+    pending={native:result.native,sheet:s}
+   }catch(err){$('dialog-error').textContent=err.message}
+  };
+  input.oninput=()=>{reset();info.textContent='TXT / JSON';parse(input.value)};
+  file.value='';
+  file.onchange=async()=>{
+   const f=file.files[0];if(!f)return;
+   reset();const current=version;
+   info.textContent=f.name;input.value='';file.value='';
+   try{
+    if(f.size>2500000)throw Error('キャラシが大きすぎます。');
+    const bytes=await f.arrayBuffer();
+    if(version!==current||!root.contains(input))return;
+    let text;
+    try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}catch{text=new TextDecoder('shift_jis').decode(bytes)}
+    if(!text.trim())throw Error('ファイルが空です。');
+    parse(text)
+   }catch(err){if(current===version&&root.contains(input))$('dialog-error').textContent=err.message}
+  };
+  return()=>{
+   if(!pending)throw Error($('dialog-error').textContent||'ファイルを選択するか、キャラシを貼り付けてください。');
+   if(!editableActor(a)||actor().s!==a.s)throw Error('読み込み先を選び直してください。');
+   const previous={...a.s},next=pending.sheet;
+   if(!pending.native)Object.assign(next,cleanPortraitSet(a.s),{custom:a.s.custom});
+   next.portraitRev=Math.max(Date.now(),a.s.portraitRev+1);
+   Object.assign(a.s,next);
+   if(!persistActor(a,true,{requireSave:true})){Object.assign(a.s,previous);throw Error('保存容量が不足しています')}
+   renderMembers();renderSheet();toast('キャラシを読み込みました')
+  }
+ })
+};
+
 function renderHandout(container,data){
  if(data.template==='book')return renderBook(container,data);
  const card=el('article','handout-card handout-'+data.template);
@@ -1142,16 +1281,24 @@ function receiveStatReply(m){
  const messages={saved:'変更を反映しました',declined:'PLが変更をキャンセルしました',storage:'PL側で保存できませんでした',conflict:'変更が競合したか、入力値が範囲外です。開き直してください'};
  toast(pending.name+'　'+(messages[m.status]??'変更を確認できませんでした'))
 }
-function send(type,payload){if(!room||suspended||!maySend(role,type))return;roomSync.send({id:uid(),from:self,role,type,seat,presence:1,...payload}).catch(()=>toast('共有データの送信に失敗しました'))}
+function send(type,payload){if(!room||suspended||!maySend(role,type))return;roomSync.send({id:uid(),from:self,role,type,seat,playerKey,presence:1,...payload}).catch(()=>toast('共有データの送信に失敗しました'))}
 function receive(m){
  if(!room||!m||m.from===self||typeof m.from!=='string'||m.from.length>90)return;
- if(!maySend(m.role,m.type)||!maySend(peers.get(m.from)?.role,m.type))return;
+ const previous=peers.get(m.from);
+ const key=previous?.playerKey||(m.role!=='keeper'&&validSeat(m.playerKey)?m.playerKey:'');
+ const locked=forcedObserver(rules,key);
+ const peerRole=locked?'spectator':previous?.playerKey&&m.role==='player'?'player':previous?.role;
+ if(!maySend(m.role,m.type)||!maySend(peerRole,m.type))return;
  if(m.type==='table-rules'){void receiveRules(m);return}
  if(m.type==='stat-edit'){void receivePlayerEdit(m);return}
  if(m.type==='stat-reply'){receiveStatReply(m);return}
  const known=peers.has(m.from);
  const peer=presence.receive(m);if(!peer)return;
  if(validSeat(m.seat))peer.seat=m.seat;
+ if(key){
+  peer.playerKey=key;peer.forced=locked;
+  peer.role=locked?'spectator':peerRole||m.role
+ }
  if(!peer.role)peer.role=['keeper','player','spectator'].includes(m.role)?m.role:'player';
  if(m.type==='chat'||m.type==='chat-react'||m.type==='chat-history'){
   chat.receive(m);
@@ -1222,7 +1369,8 @@ function receive(m){
  renderMembers();
 }
 function roomURL(watch=watching()){return invitationURL(location.href,room,keeperPublic,watch)}
-function uiRoom(){
+function uiRoom(keepConnection=false){
+ showWatchReason();
  const active=!!room;
  document.body.classList.toggle('watching',watching());
  document.body.classList.toggle('in-room',active);
@@ -1231,7 +1379,7 @@ function uiRoom(){
  $('dice-empty').querySelector('h3').textContent=watching()?'ロール待ち':'ダイスを振る';
  $('dice-empty').querySelector('p').textContent=watching()?'卓で振ったダイスがここに表示されます。':'技能名またはダイス式からロールできます。';
  $('create-room').hidden=active;$('join-room').hidden=active;$('copy-room').hidden=!active||watching();$('leave-room').hidden=!active;$('role-select').value=role;$('role-select').disabled=active;$('role-select').title=active?'ルーム作成者はKP、招待URLはPL、観戦URLは観戦':'オフラインでKP用NPCを準備できます';
- $('room-label').textContent=active?'ルーム：'+room.slice(0,8):'';$('connection').lastChild.textContent=active?' 接続中':' オフライン';$('connection').classList.remove('online');$('connection').title='';$('connection').removeAttribute('aria-label');renderMembers();renderSheet();renderScene()
+ $('room-label').textContent=active?'ルーム：'+room.slice(0,8):'';if(!keepConnection){$('connection').lastChild.textContent=active?' 接続中':' オフライン';$('connection').classList.remove('online');$('connection').title='';$('connection').removeAttribute('aria-label')}renderMembers();renderSheet();renderScene()
 }
 function storeRoomRole(){try{sessionStorage.setItem('table-room-role',JSON.stringify({room,role,keeperKeys}))}catch{}}
 async function joinInvitation(raw,restore=false,asObserver=false){
@@ -1265,10 +1413,10 @@ async function enter(secret,newRole='player',kp='',savedKeys=null){
  role=newRole;$('watch-name').value='';$('secret-roll').checked=false;room=secret;restoreControls();storeRoomRole();
  localLosses.clear();chat.reset();presence.reset();view='self';logs=[];clearTable();sceneState={url:'',name:'',ts:0};board={rev:0,items:[]};focusedCard='';
  if(role==='keeper')board.rev=Date.now();
- history.replaceState(null,'',roomURL());uiRoom();await startSharing();
+ history.replaceState(null,'',roomURL(newRole==='spectator'));uiRoom();await startSharing();
 }
 function leave(){
- stopSharing();room='';if(watching())role=load('table-role-offline','player')==='keeper'?'keeper':'player';keeperKeys=null;keeperPublic='';suspended=false;
+ stopSharing();room='';playerKey='';lockNames.clear();if(watching())role=load('table-role-offline','player')==='keeper'?'keeper':'player';keeperKeys=null;keeperPublic='';suspended=false;
  rules={rev:0,all:false,blocked:[],presets:[]};seat='';rulesKey='';
  try{sessionStorage.removeItem('table-room-role');sessionStorage.removeItem('table-controls')}catch{}
  localLosses.clear();chat.reset();presence.reset();view='self';logs=[];clearTable();sceneState={url:'',name:'',ts:0};board={rev:0,items:[]};focusedCard='';
@@ -1281,7 +1429,9 @@ window.addEventListener('pagehide',()=>{
 });
 window.addEventListener('pageshow',()=>{
  if(!suspended||!room)return;
- suspended=false;presence.reset();view='self';uiRoom();
+ suspended=false;presence.reset();view='self';
+ if(playerKey){rules={...rules,rev:0};role='spectator'}
+ uiRoom();
  startSharing().catch(err=>toast(err.message))
 });
 document.addEventListener('visibilitychange',()=>{
