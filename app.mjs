@@ -1,3 +1,5 @@
+import {MAX_STORED,MAX_SHOWN,cleanLibrary,cleanBoard,cleanMaterial,withMaterial,materialLabel,materialType} from './materials.mjs?v=watch1';
+import {maySend,invitation,invitationURL,observerName} from './watch.mjs?v=watch1';
 import {cleanRules,validSeat,blockedBy} from './table-rules.mjs?v=table2';
 import {sanityBand,shockFormula,sanityCheck} from './checks.mjs?v=table2';
 import {setupChat} from './chat-ui.mjs?v=chat1';
@@ -18,6 +20,10 @@ const defaults=()=>({name:'探索者',portrait:'',portraitRev:0,portraitVariants
 function cleanSheet(v,local=true){const base=defaults();if(!v||typeof v!=='object')return base;const o={...base,name:txt(v.name,40)||'探索者',edition:v.edition==='6'?'6':'7',autoComplete:local&&v.autoComplete===true,skillPointMode:local&&v.skillPointMode===true,occupationStat:cleanOccupationStat(v.occupationStat),portrait:cleanPortrait(v.portrait),portraitRev:Number.isSafeInteger(v.portraitRev)&&v.portraitRev>=0?v.portraitRev:0,stats:{},skills:[],custom:[]};for(const k of Object.keys(statNames))o.stats[k]=clamp(v.stats?.[k]??base.stats[k],0,999);for(const k of ['hp','hpMax','san','sanMax','mp','mpMax'])o[k]=clamp(v[k]??base[k],0,999);o.skills=(Array.isArray(v.skills)?v.skills:base.skills).slice(0,100).filter(x=>x&&typeof x.name==='string').map(x=>({name:txt(x.name,40),value:clamp(x.value,0,100),...(local?{...cleanSkillPoints(x),modifier:cleanSkillModifier(x.modifier)}:{})}));o.custom=(Array.isArray(v.custom)?v.custom:[]).slice(0,50).filter(x=>x&&x.name&&x.formula).map(x=>({id:txt(x.id,70)||uid(),name:txt(x.name,50),formula:txt(x.formula,180),success:txt(x.success,180),failure:txt(x.failure,180)}));if(local){Object.assign(o,cleanPortraitSet(v));recalcSkillPoints(o);if(o.autoComplete)applyDerived(o)}else{delete o.portraitVariants;delete o.portraitSelected}o.sanStart=Number.isInteger(v.sanStart)?clamp(v.sanStart,0,999):o.san;return o}
 let sheet=cleanSheet(load('table-sheet-v1',defaults())),self=uid(),room='',peers=new Map(),view='self',logs=[],sceneState={url:'',name:'',ts:0},zoom=1,latest=null,rollTimer=null,queue=[],animating=false,dialogHandler=null,sheetSendTimer=null,heartbeat=null;let role=load('table-role-offline','player')==='keeper'?'keeper':'player';
 let npcs=(Array.isArray(load('table-npcs-v1',[]))?load('table-npcs-v1',[]):[]).slice(0,24).filter(n=>n&&typeof n.id==='string'&&/^[a-zA-Z0-9_-]{1,70}$/.test(n.id)).map(n=>({id:n.id,ally:n.ally===true,visibility:cleanVisibility(n.visibility),sheet:cleanSheet(n.sheet)}));
+let board={rev:0,items:[]},focusedCard='';
+const watching=()=>role==='spectator';
+$('watch-chat').onclick=()=>{if($('chat-panel').hidden)$('chat-toggle').click();$('chat-text').focus()};
+$('watch-name').oninput=()=>chat.identity();
 let npcTimer=null,npcSequence=0;
 const pendingReveal=new Map();
 const renderer=new DiceRenderer($('dice-canvas')),effectRenderer=new DiceRenderer($('effect-canvas'));
@@ -27,7 +33,7 @@ const presence=new Presence(peers,{
  removed:()=>renderMembers()
 });
 const chat=setupChat({$,el,button,send,toast,user:()=>({
- id:self,name:sheet.name.trim()||'探索者',kp:role==='keeper',active:!!room&&!suspended
+ id:self,name:watching()?observerName($('watch-name').value,self):sheet.name.trim()||'探索者',kp:role==='keeper',active:!!room&&!suspended
 })});
 const roomSync=new RoomSync({
  onMessage:receive,
@@ -45,15 +51,16 @@ function presetsFor(s){const list=[{name:'目星',formula:'1D100<=目星'},{name
  return [...custom.map(p=>({...p,shared:!!room})),...personal,...base]
 }
 function publishSheet(withPortrait=false){
+ if(watching())return;
  const data={...sheetForSharing(sheet),skills:publicSkills(sheet.skills)};
  delete data.custom;publishRules(withPortrait);
  send('sheet',{sheet:data,portraitRev:sheet.portraitRev,sequence:++sheetSequence,statEdits:1});
  if(withPortrait)send('portrait',{portrait:sheet.portrait,rev:sheet.portraitRev});
 }
 function actorFor(id=view){
- if(id==='self')return {id,s:sheet,editable:true,rollable:true};
+ if(id==='self')return {id,s:sheet,editable:!watching(),rollable:!watching()};
  if(id.startsWith('npc:')&&role==='keeper'){const npc=npcs.find(n=>n.id===id.slice(4));if(npc)return {id,s:npc.sheet,npc,editable:true,rollable:true}}
- if(id.startsWith('ally:')){const [,peerId,npcId]=id.split(':');const s=peers.get(peerId)?.npcs?.get(npcId);if(s)return {id,s,public:true,editable:false,rollable:true}}
+ if(id.startsWith('ally:')){const [,peerId,npcId]=id.split(':');const s=peers.get(peerId)?.npcs?.get(npcId);if(s)return {id,s,public:true,editable:false,rollable:!watching()}}
  const p=peers.get(id);if(p?.sheet)return {id,s:{...p.sheet,portrait:p.portrait??''},editable:false,rollable:false};
  return null;
 }
@@ -67,15 +74,23 @@ function characterHandout(a){
  return projectPlayer(a.id==='self'?self:a.id,a.s);
 }
 function refreshCharacterHandout(a){
- if(!canPublishScene()||sceneState.kind!=='npc')return;
- const data=characterHandout(a);
- if(data&&data.id===sceneState.npc.id&&JSON.stringify(data)!==JSON.stringify(sceneState.npc))setScene({kind:'npc',npc:data,ts:sceneStamp()});
+ if(!canPublishScene()||!board.items.some(x=>x.kind==='npc'))return;
+ const npc=characterHandout(a);if(!npc)return;
+ const card=board.items.find(x=>x.id==='card-'+npc.id);
+ if(!card||JSON.stringify(npc)===JSON.stringify(card.npc))return;
+ try{publishBoard(nextBoard(withMaterial(board.items,{...card,npc,ts:Date.now()})))}
+ catch{hideMaterial(card.id);toast('容量の上限を超えたためキャラクター資料を外しました')}
 }
 function showCharacterHandout(){
  if(!canPublishScene())return;
- const data=characterHandout(actor());
- if(!data){toast('キャラクター資料を作成できませんでした');return}
- setScene({kind:'npc',npc:data,ts:sceneStamp()});toast('公開項目を資料として表示しました');
+ const npc=characterHandout(actor());
+ if(!npc){toast('キャラクター資料を作成できませんでした');return}
+ const card={id:'card-'+npc.id,kind:'npc',npc,ts:Date.now()};
+ try{
+  focusedCard='';
+  publishBoard(nextBoard(withMaterial(board.items,card)));
+  toast('公開項目を資料として表示しました')
+ }catch(err){toast(err.message)}
 }
 
 function saveNPCs(){if(save('table-npcs-v1',npcs))return true;toast('NPCの保存容量が不足しています。JSON保存を利用してください。');return false}
@@ -85,7 +100,7 @@ function publishNPCs(withPortrait=false){
  send('npc-list',{npcs:allies,sequence:++npcSequence});
  if(withPortrait)for(const n of npcs.filter(n=>n.ally)){const data=projectNPC(n,true);if(data?.portrait)send('npc-portrait',{npcId:n.id,rev:data.portraitRev,portrait:data.portrait})}
 }
-function editableActor(a){return !!(a?.editable&&(a.npc?npcs.includes(a.npc)&&role==='keeper':a.s===sheet))}
+function editableActor(a){return !!(!watching()&&a?.editable&&(a.npc?npcs.includes(a.npc)&&role==='keeper':a.s===sheet))}
 function persistActor(a=actor(),withPortrait=false,{requireSave=false}={}){
  if(!editableActor(a))return false;
  recalcSkillPoints(a.s);if(a.s.autoComplete)applyDerived(a.s);
@@ -141,7 +156,7 @@ function openPortrait(name,data,id=view){
  })
 }
 function renderPortraitGallery(){
- const gallery=$('portrait-gallery'),items=[{...sheet,id:'self'},
+ const gallery=$('portrait-gallery'),items=[...(watching()?[]:[{...sheet,id:'self'}]),
   ...Array.from(peers,([id,p])=>({...p.sheet,id,portrait:p.portrait,portraitRev:p.portraitRev})),
   ...(role==='keeper'?npcs.filter(n=>n.ally).map(n=>({...projectNPC(n,true),id:'npc:'+n.id})):[]),
   ...Array.from(peers).flatMap(([id,p])=>Array.from(p.npcs??[],([npcId,n])=>({...n,id:'ally:'+id+':'+npcId})))
@@ -373,7 +388,7 @@ function saveControls(){
  try{sessionStorage.setItem('table-controls',JSON.stringify({room,seat,rules:{...rules,presets:[]}}))}catch{}
 }
 function rollDisabled(){
- return !!room&&role==='player'&&(!rules.rev||blockedBy(rules,seat))
+ return watching()||!!room&&role==='player'&&(!rules.rev||blockedBy(rules,seat))
 }
 function renderControls(){
  const disabled=rollDisabled(),manager=room&&role==='keeper';
@@ -381,7 +396,7 @@ function renderControls(){
  $('roll-access').textContent=rules.all?'全員禁止中':'ロール制限';
  const note=$('roll-notice');
  note.hidden=!disabled;
- note.textContent=!rules.rev?'KPの設定を受信中です':'KPがロールを一時停止しています';
+ note.textContent=watching()?'観戦中はロールできません':!rules.rev?'KPの設定を受信中です':'KPがロールを一時停止しています';
  for(const b of document.querySelectorAll('#quick-dice button,#roll-form [type=submit],#presets .outline-gold'))b.disabled=disabled;
  for(const b of document.querySelectorAll('.skill-actions .outline-gold'))b.disabled=disabled||!actor().rollable;
  $('clear-table').disabled=disabled;
@@ -402,10 +417,10 @@ async function publishRules(force=false){
 }
 async function receiveRules(m){
  const session=self;
- if(role!=='player'||m.role!=='keeper'||!m.rules||m.rules.rev<=rules.rev)return;
+ if(role==='keeper'||m.role!=='keeper'||!m.rules||m.rules.rev<=rules.rev)return;
  if(keeperPublic&&!await verifyRules(keeperPublic,m))return;
  const next=cleanRules(m.rules);
- if(!next||next.rev<=rules.rev||!room||session!==self||suspended||role!=='player')return;
+ if(!next||next.rev<=rules.rev||!room||session!==self||suspended||role==='keeper')return;
  const was=rollDisabled(),ready=rules.rev>0;
  rules=next;renderPresets();
  if(ready&&was!==rollDisabled())toast(rollDisabled()?'KPがロールを一時停止しました':'ロールできるようになりました')
@@ -438,7 +453,8 @@ $('roll-access').onclick=()=>{
 
 function renderPresets(){
  const a=rollActor(),list=$('presets'),canEdit=role==='keeper';
- list.replaceChildren();$('add-preset').hidden=!canEdit;
+ list.replaceChildren();if(watching()){renderControls();return}
+ $('add-preset').hidden=!canEdit;
  $('preset-source').textContent=room?(canEdit?'KPの追加・編集は卓全員に共有されます。':'共有プリセットは自分の能力値・技能値で判定します。'):(canEdit?'追加したプリセットはルーム作成時に共有されます。':'プリセットの作成はKPが行えます。');
  for(const p of presetsFor(a.s)){
   if(a.public){
@@ -457,11 +473,19 @@ function renderPresets(){
  renderControls()
 }
 function renderMembers(){
- const list=$('sheet-select');list.replaceChildren(new Option('自分'+(role==='keeper'?'（KP）':''),'self'));
+ const list=$('sheet-select');list.replaceChildren();if(!watching())list.append(new Option('自分'+(role==='keeper'?'（KP）':''),'self'));
  for(const [id,p] of peers)if(p.sheet)list.append(new Option(p.sheet.name+(p.role==='keeper'?'（KP）':''),id));
  if(role==='keeper')for(const n of npcs)list.append(new Option(n.sheet.name+(n.ally?'（仲間NPC）':'（KP専用NPC）'),'npc:'+n.id));
  for(const [peerId,p] of peers)for(const [id,n] of p.npcs??[])list.append(new Option(n.name+'（仲間NPC）','ally:'+peerId+':'+id));
- if(!actorFor()){view='self';renderSheet()}list.value=view;$('member-count').textContent=room?'人数：'+(peers.size+1):'';renderPortraitGallery()
+ const empty=watching()&&!list.options.length;
+ $('watch-wait').hidden=!empty;document.querySelector('.character-body').hidden=empty;
+ list.hidden=empty;
+ const next=watching()&&(view==='self'||!actorFor())?list.options[0]?.value??'self':actorFor()?view:'self';
+ if(next!==view){view=next;renderSheet()}
+ list.value=view;
+ const observers=Number(watching())+[...peers.values()].filter(p=>p.role==='spectator').length;
+ $('member-count').textContent=room?'参加 '+(peers.size+1-observers)+(observers?' ／ 観戦 '+observers:''):'';
+ renderPortraitGallery()
 }
 function selectActor(id){view=id;renderMembers();renderSheet()}
 function changeEdition(edition){
@@ -486,7 +510,7 @@ function askDeleteNPC(n){
    const next=npcs.filter(x=>x!==n);
    if(!save('table-npcs-v1',next))throw Error('保存できませんでした。NPCは削除されていません。');
    npcs=next;if(view==='npc:'+n.id)view='self';
-   if(sceneState.kind==='npc'&&sceneState.npc.id===n.id)setScene({kind:'image',url:'',name:'',ts:sceneStamp()});
+   hideMaterial('card-'+n.id);
    clearTimeout(npcTimer);publishNPCs(true);renderMembers();renderSheet();toast(n.sheet.name+' を削除しました')
   }
  })
@@ -715,7 +739,7 @@ function renderLog(){
   box.title=e.rolls.map(r=>`D${r.sides}: ${r.value}`).join(', ');root.append(box)
  }
 }
-$('roll-form').onsubmit=e=>{e.preventDefault();perform($('action-name').value,$('formula').value)};$('clear-formula').onclick=()=>{$('formula').value='';refreshRollDB();$('action-name').value='';$('formula-error').textContent='';$('formula').focus()};$('clear-table').onclick=()=>{const wasPrivate=latest?.private;clearTable();if(!wasPrivate)send('table-clear',{})};for(const n of [4,6,8,10,12,20,100])$('quick-dice').append(button('D'+n,'',()=>{$('formula').value='1D'+n;refreshRollDB();perform($('action-name').value,'1D'+n)}));
+$('roll-form').onsubmit=e=>{e.preventDefault();perform($('action-name').value,$('formula').value)};$('clear-formula').onclick=()=>{$('formula').value='';refreshRollDB();$('action-name').value='';$('formula-error').textContent='';$('formula').focus()};$('clear-table').onclick=()=>{if(rollDisabled())return;const wasPrivate=latest?.private;clearTable();if(!wasPrivate)send('table-clear',{})};for(const n of [4,6,8,10,12,20,100])$('quick-dice').append(button('D'+n,'',()=>{$('formula').value='1D'+n;refreshRollDB();perform($('action-name').value,'1D'+n)}));
 function download(name,obj){const blob=new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}$('export-sheet').onclick=()=>{const a=actor();if(a.editable)download('character.json',a.s)};$('export-log').onclick=()=>download('table-log.json',visibleLogs());$('import-sheet').onclick=()=>$('sheet-file').click();$('sheet-file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>2500000)throw Error('キャラシが大きすぎます');const a=actor();if(!a.editable)return;const oldRev=a.s.portraitRev;const next=cleanSheet(JSON.parse(await f.text()));next.portraitRev=Math.max(Date.now(),oldRev+1);const previous={...a.s};Object.assign(a.s,next);if(!persistActor(a,true,{requireSave:true})){Object.assign(a.s,previous);throw Error('保存容量が不足しています')}renderMembers();renderSheet();renderPresets();renderPortraitGallery();toast('読み込みました')}catch(err){toast('読み込み失敗: '+err.message)}finally{e.target.value=''}};
 function renderHandout(container,data){
  const card=el('article','handout-card handout-'+data.template);
@@ -759,29 +783,171 @@ function renderNPCReference(container,n){
  if(!status.childElementCount)status.append(el('p','ref-no-stats','公開されているステータスはありません。'));
  main.append(status);card.append(main);container.replaceChildren(card);
 }
+// The local collection survives leaving a room. Only the selected cards are sent.
+const libraryKey='table-materials-v1';
+const readLibrary=()=>cleanLibrary(load(libraryKey,[]));
+const isShown=id=>board.items.some(x=>x.id===id);
+function nextBoard(items){
+ if(items.length>MAX_SHOWN)throw Error('同時に表示できる資料は'+MAX_SHOWN+'件までです。先に資料を外してください');
+ const next=cleanBoard({items,rev:Math.max(Date.now(),board.rev+1)});
+ if(!next)throw Error('資料の容量が大きすぎます。立ち絵や描画を減らしてください');
+ return next
+}
+function publishBoard(next){
+ if(!canPublishScene())return;
+ board=next;renderScene();send('materials',{board})
+}
+function hideMaterial(id){
+ if(!canPublishScene()||!isShown(id))return;
+ publishBoard(nextBoard(board.items.filter(x=>x.id!==id)))
+}
+function saveLibrary(list){
+ if(list.length>MAX_STORED)throw Error('保存できる資料は'+MAX_STORED+'件までです');
+ if(!save(libraryKey,list))throw Error('ブラウザの保存容量が不足しています。資料は更新されませんでした')
+}
+function editMaterial(old,raw,show){
+ if(!canPublishScene())throw Error('この卓の資料はKPが管理します');
+ const item=cleanMaterial({...raw,id:old?.id??uid(),ts:Date.now()});
+ if(!item)throw Error('資料の内容を確認してください');
+ const list=readLibrary();
+ if(old&&list.find(x=>x.id===old.id)?.ts!==old.ts)throw Error('別のタブで変更されました。資料管理から開き直してください');
+ const next=show||isShown(item.id)?nextBoard(withMaterial(board.items,item,show)):null;
+ saveLibrary(withMaterial(list,item));
+ if(next)publishBoard(next);
+ toast(show?'資料を保存して表示しました':'非公開で保存しました')
+}
+function showOption(initial){
+ const label=el('label','watch-choice'),input=el('input');input.type='checkbox';input.checked=initial;
+ label.append(input,room?' 保存して卓の全員に表示する':' 保存してシーンに表示する');
+ const update=()=>$('dialog-submit').textContent=input.checked?'保存して表示':'非公開で保存';
+ input.onchange=update;update();$('dialog-content').append(label);
+ return input
+}
+function materialManager(){
+ if(!canPublishScene())return;
+ openDialog('資料管理','完了',()=>{
+  const root=$('dialog-content'),actions=el('div','material-actions'),list=el('div','material-list');
+  const create=(old,kind=old?.kind)=>{
+   $('dialog').close();
+   const edit=kind==='drawing'?drawingDialog:documentDialog;
+   edit(old,!!old&&isShown(old.id))
+  };
+  actions.append(button('＋ 文章','outline-gold',()=>create(null,'document')),
+   button('＋ お絵かき','outline-gold',()=>create(null,'drawing')));
+  const summary=el('p','hint');
+  root.append(actions,el('p','notice','文章とお絵かきはこのブラウザに保存されます。「表示」で卓に追加、「外す」で手元に残せます。'),summary,list);
+  function refresh(){
+   $('dialog-error').textContent='';
+   const library=readLibrary(),items=[...board.items,...library.filter(x=>!isShown(x.id))];
+   summary.textContent='表示中 '+board.items.length+' / '+MAX_SHOWN+'　保存済み '+library.length+' / '+MAX_STORED;
+   list.replaceChildren();
+   if(!items.length)list.append(el('p','hint','上のボタンから資料を作成できます。'));
+   for(const item of items){
+    const row=el('div','material-row'),name=el('div','material-name'),active=isShown(item.id);
+    row.classList.toggle('showing',active);
+    const label=materialLabel(item);
+    name.append(el('small','',(active?'表示中':'非公開')+' · '+materialType(item)),el('b','',label));
+    row.append(name,button(active?'外す':'表示','compact'+(active?'':' outline-gold'),()=>{
+     try{
+      if(active)hideMaterial(item.id);
+      else{
+       const current=readLibrary().find(x=>x.id===item.id);
+       if(!current||current.ts!==item.ts)throw Error('資料が変更されました。開き直してください');
+       publishBoard(nextBoard(withMaterial(board.items,current)))
+      }
+      refresh()
+     }catch(e){$('dialog-error').textContent=e.message}
+    }));
+    if(item.kind!=='npc'){
+     row.append(button('編集','compact',()=>create(item)),button('削除','compact danger',()=>{
+      if(!confirm('「'+label+'」をこのブラウザから削除しますか？'))return;
+      try{
+       const current=readLibrary();
+       if(current.find(x=>x.id===item.id)?.ts!==item.ts)throw Error('資料が変更されました。開き直してください');
+       saveLibrary(withMaterial(current,item,false));hideMaterial(item.id);refresh()
+      }catch(e){$('dialog-error').textContent=e.message}
+     }))
+    }
+    list.append(row)
+   }
+  }
+  refresh();return()=>{}
+ })
+}
+$('materials').onclick=materialManager;
+function renderMaterial(node,item){
+ if(item.kind==='document')renderHandout(node,item);
+ else if(item.kind==='drawing'){
+  const wrap=el('div','vector-sheet');wrap.append(vectorSVG(item.drawing));node.replaceChildren(wrap)
+ }else if(item.kind==='npc')renderNPCReference(node,item.npc)
+}
 function renderScene(){
- const isDoc=sceneState.kind==='document',isDrawing=sceneState.kind==='drawing',isNPC=sceneState.kind==='npc',gallery=sceneState.kind==='gallery',structured=isDoc||isDrawing||isNPC||gallery,hasImage=!!sceneState.url,has=structured||hasImage,allowed=canPublishScene();
- $('scene-image').hidden=!hasImage;$('scene-document').hidden=!structured;$('scene-empty').hidden=has;$('scene-overlay').hidden=!has||!allowed;$('scene-create-actions').hidden=!allowed;
- $('scene-empty').dataset.locked=String(!allowed);$('scene-empty').querySelector('h3').textContent=allowed?'画像・資料を共有':'シーンを待機中';$('scene-empty').querySelector('p').textContent=allowed?'シナリオの風景や資料を全員に表示できます。':'KPが公開した画像・資料がここに表示されます。';
- if(hasImage)$('scene-image').src=sceneState.url;else $('scene-image').removeAttribute('src');
- $('add-image').hidden=!allowed||!(gallery||hasImage);
- $('add-image').disabled=gallery&&sceneState.images.length>=6;
- $('clear-image').textContent=gallery?'全て削除':'削除';
- if(gallery)renderGallery(sceneState.images,allowed);
- else if(isDoc)renderHandout($('scene-document'),sceneState);
- else if(isDrawing){const wrap=el('div','vector-sheet');wrap.append(vectorSVG(sceneState.drawing));$('scene-document').replaceChildren(wrap)}
- else if(isNPC)renderNPCReference($('scene-document'),sceneState.npc);
- else $('scene-document').replaceChildren();
- $('edit-document').textContent=isDoc?'資料を編集':'資料を作成';$('replace-image').textContent=gallery?'全て差替':structured?'画像に変更':'画像を変更';$('edit-drawing').textContent=isDrawing?'描画を編集':'お絵かき';
- zoom=1;updateZoom();
+ const images=sceneImages(),allowed=canPublishScene();
+ const items=[...images.map((image,i)=>({...image,kind:'image',id:'image-'+i})),...board.items];
+ // Single handouts from previous clients can still be viewed.
+ if(['document','drawing','npc'].includes(sceneState.kind))items.push({...sceneState,id:'legacy'});
+ const many=items.length>1,has=!!items.length;
+ const selected=many?items.find(x=>x.id===focusedCard):null;
+ if(!selected)focusedCard='';
+ const single=selected??(!many?items[0]:null),image=single?.kind==='image';
+ $('materials').hidden=!allowed;
+ $('materials').textContent='資料管理'+(board.items.length?' ('+board.items.length+')':'');
+ $('board-back').hidden=!selected;
+ $('scene-image').hidden=!image;$('scene-document').hidden=!has||image;$('scene-empty').hidden=has;
+ $('scene-overlay').hidden=!has||!allowed;$('scene-create-actions').hidden=!allowed;
+ $('scene-empty').dataset.locked=String(!allowed);
+ $('scene-empty').querySelector('h3').textContent=allowed?'画像・資料を共有':'シーンを待機中';
+ $('scene-empty').querySelector('p').textContent=allowed?'シナリオの風景や資料を全員に表示できます。':'KPが公開した画像・資料がここに表示されます。';
+ if(image)$('scene-image').src=single.url;else $('scene-image').removeAttribute('src');
+ $('add-image').hidden=!images.length||images.length>=6;
+ $('replace-image').textContent=images.length?'画像を差替':'＋ 画像';
+ $('clear-image').hidden=!images.length;
+ $('clear-image').textContent=images.length>1?'全画像を外す':'画像を外す';
+ $('edit-document').textContent='＋ 文章';$('edit-drawing').textContent='＋ お絵かき';
+ const node=$('scene-document');node.replaceChildren();
+ if(many&&!selected)renderGallery(items,images,allowed);
+ else if(single&&!image)renderMaterial(node,single);
+ zoom=1;updateZoom()
+}
+$('board-back').onclick=()=>{focusedCard='';renderScene()};
+function renderGallery(items,images,allowed){
+ const grid=el('div','image-grid mixed-grid'),cols=items.length>4?3:2;
+ grid.style.setProperty('--cols',cols);
+ grid.style.setProperty('--rows',Math.ceil(items.length/cols));
+ items.forEach((item,index)=>{
+  const tile=el('div','image-tile'),image=item.kind==='image';
+  const label=image?'画像 '+(index+1):materialLabel(item);
+  const focus=button('','image-focus',()=>{focusedCard=item.id;renderScene()});
+  focus.title=label+' を拡大';focus.setAttribute('aria-label',focus.title);
+  if(image){
+   const img=el('img');img.src=item.url;img.alt=label;focus.append(img)
+  }else{
+   const sample=el('div','material-preview');sample.setAttribute('aria-hidden','true');
+   if(item.kind==='npc'){
+    if(item.npc.portrait){const img=el('img');img.src=item.npc.portrait;img.alt='';sample.append(img)}
+    else sample.append(el('strong','',item.npc.name))
+   }else renderMaterial(sample,item);
+   tile.append(sample);focus.classList.add('card-focus');focus.append(el('span','',label+' ↗'))
+  }
+  tile.append(focus);
+  if(allowed){
+   const erase=button('×','remove-image',()=>{
+    if(!canPublishScene())return;
+    if(image)placeImages(images.filter((_,i)=>i!==index));
+    else hideMaterial(item.id)
+   });
+   erase.title=label+' を外す';erase.setAttribute('aria-label',erase.title);tile.append(erase)
+  }
+  grid.append(tile)
+ });
+ $('scene-document').replaceChildren(grid)
 }
 const validScene=s=>!!cleanScene(s);
-function setScene(s,broadcast=true){if(broadcast&&!canPublishScene())return;const value=cleanScene(s);if(!value)return;sceneState=value;renderScene();if(broadcast)send('scene',{scene:sceneState})}
+function setScene(s,broadcast=true){if(broadcast&&!canPublishScene())return;const value=cleanScene(s);if(!value)return;sceneState=value;if(focusedCard.startsWith('image-'))focusedCard='';renderScene();if(broadcast)send('scene',{scene:sceneState})}
 function sceneStamp(){return Math.max(Date.now(),sceneState.ts+1)}
-function documentDialog(){
+function documentDialog(old=null,display=true){
  if(!canPublishScene())return;
- const old=sceneState.kind==='document'?sceneState:null;
- openDialog(old?'資料を編集':'資料を作成','全員に表示',()=>{
+ openDialog(old?'資料を編集':'資料を作成','保存',()=>{
   const selectLabel=el('label','field','資料の種類'),select=el('select');select.setAttribute('aria-label','資料の種類');
   for(const [id,label] of Object.entries(HANDOUT_STYLES))select.append(new Option(label,id));
   select.value=old?.template||'paper';selectLabel.append(select);$('dialog-content').append(selectLabel);
@@ -794,16 +960,22 @@ function documentDialog(){
   const preview=el('div','dialog-handout-preview');preview.setAttribute('aria-label','資料のプレビュー');$('dialog-content').append(preview);
   const update=()=>{settings.hidden=select.value!=='led';speed.disabled=motion.value==='static';renderHandout(preview,{template:select.value,title:title.value,body:body.value||'ここに本文が表示されます。',motion:motion.value,speed:speed.value})};
   for(const input of [select,title,body,motion,speed])input.addEventListener('input',update);update();
-  return()=>{const scene={kind:'document',template:select.value,title:title.value,body:body.value,motion:motion.value,speed:speed.value,ts:sceneStamp()};if(!cleanScene(scene))throw Error('資料の本文を入力してください');setScene(scene);toast(room?'資料を共有しました':'資料を表示しました')};
+  const show=showOption(display);
+  return()=>{const scene={kind:'document',template:select.value,title:title.value,body:body.value,motion:motion.value,speed:speed.value,ts:sceneStamp()};if(!cleanScene(scene))throw Error('資料の本文を入力してください');editMaterial(old,scene,show.checked)};
  });
 }
-function drawingDialog(){
- if(!canPublishScene())return;const old=sceneState.kind==='drawing'?sceneState.drawing:null;
- openDialog(old?'ベクター資料を編集':'ベクター資料を作成','全員に表示',()=>{const get=createDrawingEditor($('dialog-content'),old);return()=>{setScene({kind:'drawing',drawing:get(),ts:sceneStamp()});toast('ベクター資料を表示しました')}});
+function drawingDialog(old=null,display=true){
+ if(!canPublishScene())return;
+ openDialog(old?'ベクター資料を編集':'ベクター資料を作成','保存',()=>{
+  const title=field('題名（任意）',old?.title??'','text','例：駅の見取り図');title.maxLength=80;
+  const get=createDrawingEditor($('dialog-content'),old?.drawing);
+  const show=showOption(display);
+  return()=>editMaterial(old,{kind:'drawing',title:title.value,drawing:get()},show.checked)
+ });
  $('dialog').classList.add('drawing-dialog');
 }
-$('create-document').onclick=$('edit-document').onclick=documentDialog;
-$('create-drawing').onclick=$('edit-drawing').onclick=drawingDialog;
+$('create-document').onclick=$('edit-document').onclick=()=>documentDialog();
+$('create-drawing').onclick=$('edit-drawing').onclick=()=>drawingDialog();
 
 function sceneImages(){
  if(sceneState.kind==='gallery')return sceneState.images;
@@ -813,32 +985,6 @@ function placeImages(images){
  const ts=sceneStamp();
  if(images.length>1)setScene({kind:'gallery',images,ts});
  else setScene({kind:'image',url:images[0]?.url??'',name:images[0]?.name??'',ts})
-}
-function renderGallery(images,allowed){
- const grid=el('div','image-grid');
- grid.style.setProperty('--cols',images.length>4?3:2);
- grid.style.setProperty('--rows',images.length>2?2:1);
- images.forEach((item,index)=>{
-  const tile=el('div','image-tile'),img=el('img');
-  img.src=item.url;img.alt='画像 '+(index+1);
-  const focus=button('','image-focus',()=>{
-   const expanded=tile.classList.toggle('expanded');
-   grid.classList.toggle('focused',expanded);
-   focus.setAttribute('aria-pressed',String(expanded));
-   focus.title=expanded?'一覧に戻す':'画像を拡大';
-   zoom=1;updateZoom()
-  });
-  focus.title='画像を拡大';focus.setAttribute('aria-pressed','false');
-  focus.append(img);tile.append(focus);
-  if(allowed){
-   const erase=button('×','remove-image',()=>{
-    if(canPublishScene()&&sceneState.images===images)placeImages(images.filter((_,i)=>i!==index))
-   });
-   erase.title='画像 '+(index+1)+' を外す';erase.setAttribute('aria-label',erase.title);tile.append(erase)
-  }
-  grid.append(tile)
- });
- $('scene-document').replaceChildren(grid)
 }
 async function compressImage(f,limit){
  if(!/^image\/(jpeg|png|webp|gif)$/.test(f.type)||f.size>15e6)throw Error('PNG・JPEG・WebP・GIF、15MB以下の画像を選択してください');
@@ -950,16 +1096,17 @@ function receiveStatReply(m){
  const messages={saved:'変更を反映しました',declined:'PLが変更をキャンセルしました',storage:'PL側で保存できませんでした',conflict:'変更が競合したか、入力値が範囲外です。開き直してください'};
  toast(pending.name+'　'+(messages[m.status]??'変更を確認できませんでした'))
 }
-function send(type,payload){if(!room||suspended)return;roomSync.send({id:uid(),from:self,role,type,seat,presence:1,...payload}).catch(()=>toast('共有データの送信に失敗しました'))}
+function send(type,payload){if(!room||suspended||!maySend(role,type))return;roomSync.send({id:uid(),from:self,role,type,seat,presence:1,...payload}).catch(()=>toast('共有データの送信に失敗しました'))}
 function receive(m){
  if(!room||!m||m.from===self||typeof m.from!=='string'||m.from.length>90)return;
+ if(!maySend(m.role,m.type)||!maySend(peers.get(m.from)?.role,m.type))return;
  if(m.type==='table-rules'){void receiveRules(m);return}
  if(m.type==='stat-edit'){void receivePlayerEdit(m);return}
  if(m.type==='stat-reply'){receiveStatReply(m);return}
  const known=peers.has(m.from);
  const peer=presence.receive(m);if(!peer)return;
  if(validSeat(m.seat))peer.seat=m.seat;
- peer.role=m.role==='keeper'?'keeper':m.role==='player'?'player':peer.role??'player';
+ if(!peer.role)peer.role=['keeper','player','spectator'].includes(m.role)?m.role:'player';
  if(m.type==='chat'||m.type==='chat-react'||m.type==='chat-history'){
   chat.receive(m);
   if(!known){renderMembers();send('request',{to:m.from})}
@@ -967,6 +1114,7 @@ function receive(m){
  }
  if(m.type==='pulse'||m.type==='presence-check'){
   if(m.type==='presence-check'&&m.to===self)send('pulse',{});
+  if(known&&peer.role==='keeper'&&m.boardRev>board.rev)send('materials-request',{to:m.from});
   if(!known){renderMembers();send('request',{to:m.from})}
   return
  }
@@ -1004,11 +1152,20 @@ function receive(m){
    if((peer.npcPortraits.get(m.npcId)?.rev??-1)>m.rev)return;peer.npcPortraits.set(m.npcId,{rev:m.rev,portrait:data});const n=peer.npcs?.get(m.npcId);if(n&&n.portraitRev===m.rev){n.portrait=data;if(view==='ally:'+m.from+':'+m.npcId)renderPortraitEditor()}
   }
  }else if(m.type==='request'&&(!m.to||m.to===self)){
+  if(watching()){send('pulse',{});renderMembers();return}
   chat.history(m.from);
-  if(role==='keeper')send('snapshot',{to:m.from,scene:sceneState});
+  if(role==='keeper'){
+   send('snapshot',{to:m.from,scene:sceneState});
+   send('materials',{to:m.from,board})
+  }
   publishSheet(true);publishNPCs(true);send('snapshot',{to:m.from,logs:shareableLogs(logs.filter(e=>!pendingReveal.has(e.id))),pending:shareableLogs(logs.filter(e=>pendingReveal.has(e.id)).reverse())});
  }else if(m.type==='snapshot'&&m.to===self){
   if(peer.role==='keeper'&&validScene(m.scene)&&m.scene.ts>sceneState.ts)setScene(m.scene,false);if(Array.isArray(m.logs))m.logs.filter(e=>!e?.private).slice(0,60).forEach(e=>addRoll(e,false));if(Array.isArray(m.pending))m.pending.filter(e=>!e?.private).slice(0,60).forEach(e=>addRoll(e,true));
+ }else if(m.type==='materials-request'&&role==='keeper'&&m.to===self){
+  send('materials',{to:m.from,board})
+ }else if(m.type==='materials'&&peer.role==='keeper'&&(!m.to||m.to===self)){
+  const next=cleanBoard(m.board);
+  if(next&&next.rev>board.rev){board=next;renderScene()}
  }else if(m.type==='scene'){
   if(peer.role==='keeper'&&validScene(m.scene)&&m.scene.ts>=sceneState.ts)setScene(m.scene,false);
  }else if(m.type==='roll'||m.type==='table-clear'){
@@ -1018,20 +1175,25 @@ function receive(m){
  }
  renderMembers();
 }
-function roomURL(){const u=new URL(location.href);u.hash='room='+room+(keeperPublic?'&kp='+keeperPublic:'');return u.href}
+function roomURL(watch=watching()){return invitationURL(location.href,room,keeperPublic,watch)}
 function uiRoom(){
- const active=!!room;$('create-room').hidden=active;$('join-room').hidden=active;$('copy-room').hidden=!active;$('leave-room').hidden=!active;$('role-select').value=role;$('role-select').disabled=active;$('role-select').title=active?'ルーム作成者はKP、招待参加者はPL':'オフラインでKP用NPCを準備できます';
+ const active=!!room;
+ document.body.classList.toggle('watching',watching());
+ $('watch-panel').hidden=!watching();
+ $('copy-watch').hidden=!active||role==='player';
+ $('dice-empty').querySelector('h3').textContent=watching()?'ロール待ち':'ダイスを振る';
+ $('dice-empty').querySelector('p').textContent=watching()?'卓で振ったダイスがここに表示されます。':'技能名またはダイス式からロールできます。';
+ $('create-room').hidden=active;$('join-room').hidden=active;$('copy-room').hidden=!active||watching();$('leave-room').hidden=!active;$('role-select').value=role;$('role-select').disabled=active;$('role-select').title=active?'ルーム作成者はKP、招待URLはPL、観戦URLは観戦':'オフラインでKP用NPCを準備できます';
  $('room-label').textContent=active?'ルーム：'+room.slice(0,8):'';$('connection').lastChild.textContent=active?' 接続中':' オフライン';$('connection').classList.remove('online');$('connection').title='';$('connection').removeAttribute('aria-label');renderMembers();renderSheet();renderScene()
 }
 function storeRoomRole(){try{sessionStorage.setItem('table-room-role',JSON.stringify({room,role,keeperKeys}))}catch{}}
-async function joinInvitation(raw,restore=false){
- const params=new URLSearchParams(raw.includes('#')?raw.split('#')[1]:raw.includes('room=')?raw:'room='+raw);
- const secret=params.get('room'),kp=params.get('kp')||'';
+async function joinInvitation(raw,restore=false,asObserver=false){
+ const {secret,kp,watch}=invitation(raw,asObserver);
  if(kp&&!validPublicKey(kp))throw Error('招待URLを確認してください');
  let saved;
  if(restore)try{saved=JSON.parse(sessionStorage.getItem('table-room-role'))}catch{}
- const keeper=saved?.room===secret&&saved.role==='keeper'&&(!kp||saved.keeperKeys?.publicKey===kp);
- return enter(secret,keeper?'keeper':'player',kp,keeper?saved.keeperKeys:null)
+ const keeper=!watch&&saved?.room===secret&&saved.role==='keeper'&&(!kp||saved.keeperKeys?.publicKey===kp);
+ return enter(secret,watch?'spectator':keeper?'keeper':'player',kp,keeper?saved.keeperKeys:null)
 }
 function stopSharing(){
  for(const item of pendingEdits.values())clearTimeout(item.timer);pendingEdits.clear();handledEdits.clear();
@@ -1041,26 +1203,28 @@ function stopSharing(){
 }
 async function startSharing(){
  const memberId=self=uid();
+ if(watching()){$('watch-name').placeholder=self.slice(0,4);chat.identity()}
  await roomSync.open(room,memberId);
  if(!room||suspended||self!==memberId)return;
  send('request',{});publishSheet(true);publishNPCs(true);
  heartbeat=setInterval(()=>{publishSheet();publishNPCs();publishRules(true)},20000);
- pulseTimer=setInterval(()=>send('pulse',{}),PULSE_MS);
+ pulseTimer=setInterval(()=>send('pulse',role==='keeper'?{boardRev:board.rev}:{}),PULSE_MS);
  peerTimer=setInterval(()=>presence.tick(),500);
 }
 async function enter(secret,newRole='player',kp='',savedKeys=null){
  if(!validSecret(secret))throw Error('招待URLまたは32桁の招待コードを確認してください');if(room)leave();
  keeperKeys=newRole==='keeper'?(savedKeys||await createKeeperKeys()):null;
  keeperPublic=keeperKeys?.publicKey||kp;
- role=newRole==='keeper'?'keeper':'player';$('secret-roll').checked=false;room=secret;restoreControls();storeRoomRole();
- localLosses.clear();chat.reset();presence.reset();view='self';logs=[];clearTable();sceneState={url:'',name:'',ts:0};
+ role=newRole;$('watch-name').value='';$('secret-roll').checked=false;room=secret;restoreControls();storeRoomRole();
+ localLosses.clear();chat.reset();presence.reset();view='self';logs=[];clearTable();sceneState={url:'',name:'',ts:0};board={rev:0,items:[]};focusedCard='';
+ if(role==='keeper')board.rev=Date.now();
  history.replaceState(null,'',roomURL());uiRoom();await startSharing();
 }
 function leave(){
- stopSharing();room='';keeperKeys=null;keeperPublic='';suspended=false;
+ stopSharing();room='';if(watching())role=load('table-role-offline','player')==='keeper'?'keeper':'player';keeperKeys=null;keeperPublic='';suspended=false;
  rules={rev:0,all:false,blocked:[],presets:[]};seat='';rulesKey='';
  try{sessionStorage.removeItem('table-room-role');sessionStorage.removeItem('table-controls')}catch{}
- localLosses.clear();chat.reset();presence.reset();view='self';logs=[];clearTable();sceneState={url:'',name:'',ts:0};
+ localLosses.clear();chat.reset();presence.reset();view='self';logs=[];clearTable();sceneState={url:'',name:'',ts:0};board={rev:0,items:[]};focusedCard='';
  history.replaceState(null,'',location.pathname+location.search);uiRoom();toast('ルームから退出しました')
 }
 // Do not leave on visibilitychange: switching apps or tabs is not an exit.
@@ -1078,9 +1242,31 @@ document.addEventListener('visibilitychange',()=>{
 });
 $('role-select').onchange=e=>{if(room)return;role=e.target.value==='keeper'?'keeper':'player';save('table-role-offline',role);$('secret-roll').checked=false;if(role==='player'&&view.startsWith('npc:'))view='self';renderMembers();renderSheet();renderScene()};
 
-$('create-room').onclick=()=>{openDialog('ルームを作成','作成',()=>{$('dialog-content').append(el('p','notice','作成者はKP、招待された参加者はPLになります。KPは参加中のPLのHP・SAN・MPと能力値を編集できます。招待URLを知っている人が参加できます。2つの公開MQTTテストサーバーへ接続します。セッションは保存されず、接続が切れることがあります。個人情報を入れず、信頼できる人と使ってください。'));return()=>enter(newSecret(),'keeper')})};$('join-room').onclick=()=>{openDialog('ルームに参加','参加',()=>{const code=field('招待URLまたは招待コード','','text','https://…/#room=…');$('dialog-content').append(el('p','notice','KPは参加中のPLのHP・SAN・MPと能力値を編集できます。招待URLは第三者に公開しないでください。'));return()=>joinInvitation(code.value.trim())})};$('leave-room').onclick=leave;$('copy-room').onclick=async()=>{try{await navigator.clipboard.writeText(roomURL());toast('招待URLをコピーしました')}catch{openDialog('招待URL','閉じる',()=>{const i=field('このURLを共有',roomURL());i.readOnly=true;i.select();return()=>{}})}};
+$('create-room').onclick=()=>{openDialog('ルームを作成','作成',()=>{$('dialog-content').append(el('p','notice','作成者はKPです。参加者には招待URL、観戦者には観戦URLを渡してください。KPは参加中のPLのHP・SAN・MPと能力値を編集できます。招待URLを知っている人が参加できます。2つの公開MQTTテストサーバーへ接続します。セッションは保存されず、接続が切れることがあります。個人情報を入れず、信頼できる人と使ってください。'));return()=>enter(newSecret(),'keeper')})};
+$('join-room').onclick=()=>openDialog('ルームに参加','参加',()=>{
+ const code=field('招待URLまたは招待コード','','text','https://…/#room=…');
+ const label=el('label','watch-choice'),check=el('input');check.type='checkbox';
+ label.append(check,' 観戦で参加する');
+ const update=()=>{
+  const watch=invitation(code.value.trim()).watch;
+  if(watch)check.checked=true;
+  check.disabled=watch;
+  $('dialog-submit').textContent=check.checked?'観戦する':'参加'
+ };
+ code.oninput=check.onchange=update;
+ $('dialog-content').append(label,el('p','notice','観戦中は公開情報の閲覧、チャット、リアクションができます。通常参加ではKPがPLのステータスを編集できます。URLは信頼できる人にだけ共有してください。'));
+ return()=>joinInvitation(code.value.trim(),false,check.checked)
+});
+$('leave-room').onclick=leave;
+async function copyInvitation(watch){
+ const label=watch?'観戦URL':'招待URL',url=roomURL(watch);
+ try{await navigator.clipboard.writeText(url);toast(label+'をコピーしました')}
+ catch{openDialog(label,'閉じる',()=>{const i=field('このURLを共有',url);i.readOnly=true;i.select();return()=>{}})}
+}
+$('copy-room').onclick=()=>copyInvitation(watching());
+$('copy-watch').onclick=()=>copyInvitation(true);
 function joinFromLocation(){
- const secret=new URLSearchParams(location.hash.slice(1)).get('room');
+ const {secret}=invitation(location.hash);
  if(room||!secret)return;
  if(!validSecret(secret)){toast('招待URLが不正です');return}
  joinInvitation(location.hash,true).catch(e=>toast(e.message))

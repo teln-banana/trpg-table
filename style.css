@@ -240,3 +240,61 @@
 .access-item{display:flex;align-items:center;gap:8px;padding:9px 11px;border:1px solid var(--line);border-radius:6px;cursor:pointer;overflow-wrap:anywhere}
 .access-item:has(:checked){color:#f1b7a1;border-color:#895e47;background:#332621}
 .access-item input{height:17px;width:17px;flex-shrink:0}
+
+/* Observer view */
+.watching .right-section:not(#watch-panel):not(.log-section),
+.watching :is(#add-skill,.sheet-tools,.skill-actions,#clear-table){display:none}
+.watching :is(.skill-row,.skill-head){grid-template-columns:minmax(0,1fr) 64px}
+.watching #role-select{width:70px;opacity:1}
+#watch-panel .hint{line-height:1.65;margin-bottom:0}
+.watch-choice{display:flex;align-items:center;gap:6px;color:var(--gold);cursor:pointer}
+.watch-choice input{width:16px;height:16px;accent-color:var(--gold)}
+#member-count{flex-shrink:0}
+@media(max-width:1330px){.top:has(#copy-watch:not([hidden])) .tagline{display:none}}
+@media(min-width:761px) and (max-width:1060px){
+ .top:has(#copy-watch:not([hidden])) #room-label{display:none}
+ .top:has(#copy-watch:not([hidden])) .top-actions button{padding:4px 7px;font-size:12px}
+}
+
+/* Local handouts and the shared scene */
+.scene-section{container-type:inline-size}
+.scene-head h2{white-space:nowrap}
+.scene-head #materials{margin-right:auto;white-space:nowrap}
+.scene-overlay{flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 14px)}
+.scene-overlay button{white-space:nowrap}
+#board-back{position:absolute;left:8px;top:7px;z-index:2;background:#202024ee;color:var(--gold)}
+.scene:has(#board-back:not([hidden])) .scene-document{padding-top:44px}
+.mixed-grid{grid-template-rows:repeat(var(--rows),minmax(78px,1fr))}
+.material-preview{position:absolute;inset:0;display:grid;place-items:safe center;overflow:hidden;background:#171719;padding:5px 5px 23px;pointer-events:none;border-radius:5px}
+.material-preview>strong{max-width:100%;overflow-wrap:anywhere}
+.material-preview img{height:100%;min-height:0}
+.material-preview .vector-sheet{max-height:100%;overflow:hidden;padding:0}
+.material-preview .vector-sheet svg{max-height:100%}
+.scene .material-preview .handout-card{width:100%;padding:9px!important;border-width:3px}
+.material-preview .handout-card h3{font-size:15px;margin:0 0 4px}
+.material-preview .handout-card .handout-body{font-size:12px;line-height:1.45}
+.card-focus{position:absolute;inset:0;display:flex;align-items:flex-end;overflow:hidden;background:transparent}
+.card-focus:hover{background:#c9b18812;border-color:var(--gold)}
+.card-focus span{font-size:12px;line-height:22px;padding:0 7px;width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;background:#131315ed}
+.material-actions,.material-row{display:flex;align-items:center;gap:6px}
+.material-actions button{flex:1}
+.material-list{max-height:41dvh;overflow:auto}
+.material-row{padding:9px 3px;border-top:1px solid var(--line)}
+.material-row .material-name{flex:1;min-width:0}
+.material-name b,.material-name small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.material-name b{font-size:14px;margin-top:4px}
+.material-name small{font-size:11px;color:var(--muted)}
+.material-row.showing small{color:var(--gold)}
+.material-row .compact{flex:none;padding:4px 7px}
+@container (max-width:390px){
+ .scene-head,.scene-head .mini-actions{gap:4px}
+ .scene-head button{font-size:12px;padding:4px 6px}
+ .scene-head h2{font-size:14px}
+ .scene-overlay{gap:4px}
+ .scene-overlay button{font-size:11px;padding:3px 5px}
+ .mixed-grid{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(80px,1fr)}
+}
+@container (max-width:300px){
+ #zoom-value{display:none}
+ .scene-head h2{font-size:12px}
+}
