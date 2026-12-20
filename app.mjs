@@ -1,5 +1,6 @@
+import {setupBooks,renderBook} from './book.mjs?v=book1';
 import {icon,setupUI} from './ui.mjs?v=nocturne1';
-import {MAX_STORED,MAX_SHOWN,cleanLibrary,cleanBoard,cleanMaterial,withMaterial,materialLabel,materialType} from './materials.mjs?v=watch1';
+import {MAX_STORED,MAX_SHOWN,cleanLibrary,cleanBoard,cleanMaterial,withMaterial,materialLabel,materialType} from './materials.mjs?v=book1';
 import {maySend,invitation,invitationURL,observerName} from './watch.mjs?v=watch1';
 import {cleanRules,validSeat,blockedBy} from './table-rules.mjs?v=table2';
 import {sanityBand,shockFormula,sanityCheck} from './checks.mjs?v=table2';
@@ -11,12 +12,13 @@ import {OCCUPATION_STATS,cleanOccupationStat,SKILL_SUGGESTIONS,initialSkillValue
 import {DiceRenderer} from './render-dice.mjs?v=f783d50';
 import {RoomSync,newSecret,validSecret} from './sync.mjs?v=presence1';
 import {Presence,PULSE_MS} from './presence.mjs?v=presence1';
-import {HANDOUT_STYLES,MAX_HANDOUT_BODY,MAX_PORTRAIT,cleanPortrait,cleanScene} from './handouts.mjs?v=table2';
+import {HANDOUT_STYLES,MAX_HANDOUT_BODY,MAX_PORTRAIT,cleanPortrait,cleanScene} from './handouts.mjs?v=book1';
 import {NPC_VISIBILITY_KEYS,cleanVisibility,defaultVisibility,projectNPC,projectPlayer,publicCharacterFields,cleanPublicNPC,publicNPCVars,shareableLogs,npcRollIsPrivate} from './npc.mjs?v=table2';
 import {MAX_VARIANTS,cleanPortraitSet,editPortraitSet,sheetForSharing} from './portraits.mjs?v=portraits1';
 import {vectorSVG,createDrawingEditor} from './drawing.mjs?v=keeper1';
 const $=id=>document.getElementById(id), el=(name,cls,text)=>{const x=document.createElement(name);if(cls)x.className=cls;if(text!==undefined)x.textContent=text;return x};const clamp=(v,min,max)=>Math.min(max,Math.max(min,Number(v)||0));const txt=(x,n=80)=>typeof x==='string'?x.slice(0,n):'';const button=(text,cls,fn)=>{const b=el('button',cls,text);b.type='button';b.addEventListener('click',fn);return b};const uid=()=>crypto.randomUUID();const load=(k,fallback)=>{try{return JSON.parse(localStorage.getItem(k))??fallback}catch{return fallback}};const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
 setupUI();
+setupBooks(el,button);
 const statNames={STR:'筋力',CON:'体力',POW:'精神力',DEX:'敏捷性',APP:'外見',SIZ:'体格',INT:'知性',EDU:'教育',LUCK:'幸運'};
 const defaults=()=>({name:'探索者',portrait:'',portraitRev:0,portraitVariants:[],portraitSelected:'',autoComplete:false,skillPointMode:false,occupationStat:'EDU',edition:'7',stats:{STR:50,CON:60,POW:65,DEX:70,APP:55,SIZ:65,INT:75,EDU:70,LUCK:60},hp:12,hpMax:12,san:65,sanStart:65,sanMax:99,mp:13,mpMax:13,skills:[{name:'目星',value:75},{name:'聞き耳',value:60},{name:'図書館',value:70},{name:'心理学',value:50},{name:'回避',value:35},{name:'近接戦闘',value:25},{name:'説得',value:45},{name:'鍵開け',value:30},{name:'応急手当',value:30},{name:'オカルト',value:55}],custom:[]});
 function cleanSheet(v,local=true){const base=defaults();if(!v||typeof v!=='object')return base;const o={...base,name:txt(v.name,40)||'探索者',edition:v.edition==='6'?'6':'7',autoComplete:local&&v.autoComplete===true,skillPointMode:local&&v.skillPointMode===true,occupationStat:cleanOccupationStat(v.occupationStat),portrait:cleanPortrait(v.portrait),portraitRev:Number.isSafeInteger(v.portraitRev)&&v.portraitRev>=0?v.portraitRev:0,stats:{},skills:[],custom:[]};for(const k of Object.keys(statNames))o.stats[k]=clamp(v.stats?.[k]??base.stats[k],0,999);for(const k of ['hp','hpMax','san','sanMax','mp','mpMax'])o[k]=clamp(v[k]??base[k],0,999);o.skills=(Array.isArray(v.skills)?v.skills:base.skills).slice(0,100).filter(x=>x&&typeof x.name==='string').map(x=>({name:txt(x.name,40),value:clamp(x.value,0,100),...(local?{...cleanSkillPoints(x),modifier:cleanSkillModifier(x.modifier)}:{})}));o.custom=(Array.isArray(v.custom)?v.custom:[]).slice(0,50).filter(x=>x&&x.name&&x.formula).map(x=>({id:txt(x.id,70)||uid(),name:txt(x.name,50),formula:txt(x.formula,180),success:txt(x.success,180),failure:txt(x.failure,180)}));if(local){Object.assign(o,cleanPortraitSet(v));recalcSkillPoints(o);if(o.autoComplete)applyDerived(o)}else{delete o.portraitVariants;delete o.portraitSelected}o.sanStart=Number.isInteger(v.sanStart)?clamp(v.sanStart,0,999):o.san;return o}
@@ -774,6 +776,7 @@ function renderLog(){
 $('roll-form').onsubmit=e=>{e.preventDefault();perform($('action-name').value,$('formula').value)};$('clear-formula').onclick=()=>{$('formula').value='';refreshRollDB();$('action-name').value='';$('formula-error').textContent='';$('formula').focus()};$('clear-table').onclick=()=>{if(rollDisabled())return;const wasPrivate=latest?.private;clearTable();if(!wasPrivate)send('table-clear',{})};for(const n of [4,6,8,10,12,20,100])$('quick-dice').append(button('D'+n,'',()=>{$('formula').value='1D'+n;refreshRollDB();perform($('action-name').value,'1D'+n)}));
 function download(name,obj){const blob=new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}$('export-sheet').onclick=()=>{const a=actor();if(a.editable)download('character.json',a.s)};$('export-log').onclick=()=>download('table-log.json',visibleLogs());$('import-sheet').onclick=()=>$('sheet-file').click();$('sheet-file').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>2500000)throw Error('キャラシが大きすぎます');const a=actor();if(!a.editable)return;const oldRev=a.s.portraitRev;const next=cleanSheet(JSON.parse(await f.text()));next.portraitRev=Math.max(Date.now(),oldRev+1);const previous={...a.s};Object.assign(a.s,next);if(!persistActor(a,true,{requireSave:true})){Object.assign(a.s,previous);throw Error('保存容量が不足しています')}renderMembers();renderSheet();renderPresets();renderPortraitGallery();toast('読み込みました')}catch(err){toast('読み込み失敗: '+err.message)}finally{e.target.value=''}};
 function renderHandout(container,data){
+ if(data.template==='book')return renderBook(container,data);
  const card=el('article','handout-card handout-'+data.template);
  if(data.title.trim())card.append(el('h3','',data.title));
  const body=el('div','handout-body',data.body);
@@ -985,12 +988,23 @@ function documentDialog(old=null,display=true){
   select.value=old?.template||'paper';selectLabel.append(select);$('dialog-content').append(selectLabel);
   const title=field('題名（任意）',old?.title??'','text','例：中央駅');title.maxLength=80;
   const label=el('label','field','本文'),body=el('textarea');body.value=old?.body??'';body.maxLength=MAX_HANDOUT_BODY;body.placeholder='探索者に見せたい文章を入力';body.rows=5;label.append(body);$('dialog-content').append(label);
+  const bookTools=el('div','book-tools');
+  const insertBreak=button('改ページを挿入','compact',()=>{
+   const pos=body.selectionEnd,separator='\n---\n';
+   if(body.value.length+separator.length>body.maxLength){$('dialog-error').textContent='改ページを入れるには本文を少し短くしてください';return}
+   body.setRangeText(separator,pos,pos,'end');body.focus();body.dispatchEvent(new Event('input'))
+  });
+  bookTools.append(el('span','hint','長文は自動で分割します。「---」だけの行で改ページできます。'),insertBreak);
+  $('dialog-content').append(bookTools);
   const settings=el('div','led-settings'),motion=el('select'),speed=el('select');
   const selectField=(name,select,options,val)=>{const l=el('label','field',name);for(const [k,v] of options)select.append(new Option(v,k));select.value=val;l.append(select);settings.append(l)};
   selectField('表示アニメーション',motion,[['static','固定'],['left','左へスクロール'],['right','右へスクロール']],old?.motion??'static');
   selectField('スクロール速度',speed,[['slow','ゆっくり'],['normal','標準'],['fast','速い']],old?.speed??'normal');$('dialog-content').append(settings);
   const preview=el('div','dialog-handout-preview');preview.setAttribute('aria-label','資料のプレビュー');$('dialog-content').append(preview);
-  const update=()=>{settings.hidden=select.value!=='led';speed.disabled=motion.value==='static';renderHandout(preview,{template:select.value,title:title.value,body:body.value||'ここに本文が表示されます。',motion:motion.value,speed:speed.value})};
+  const update=()=>{
+   bookTools.hidden=select.value!=='book';
+   $('dialog-error').textContent='';
+   settings.hidden=select.value!=='led';speed.disabled=motion.value==='static';renderHandout(preview,{template:select.value,title:title.value,body:body.value||'ここに本文が表示されます。',motion:motion.value,speed:speed.value})};
   for(const input of [select,title,body,motion,speed])input.addEventListener('input',update);update();
   const show=showOption(display);
   return()=>{const scene={kind:'document',template:select.value,title:title.value,body:body.value,motion:motion.value,speed:speed.value,ts:sceneStamp()};if(!cleanScene(scene))throw Error('資料の本文を入力してください');editMaterial(old,scene,show.checked)};
@@ -1061,7 +1075,7 @@ $('image-file').onchange=async e=>{
   placeImages(images);toast(images.length+'枚の画像を表示しました')
  }catch(err){toast(err.message)}
 };
-$('clear-image').onclick=()=>setScene({kind:'image',url:'',name:'',ts:sceneStamp()});function updateZoom(){$('zoom-value').textContent=Math.round(zoom*100)+'%';$('scene-image').style.transform=`scale(${zoom})`;const card=$('scene-document').firstElementChild;if(card?.classList.contains('image-grid')){card.style.width=card.style.height=(zoom*100)+'%'}else if(card)card.style.zoom=String(zoom)}$('zoom-out').onclick=()=>{zoom=clamp(zoom-.25,.5,3);updateZoom()};$('zoom-in').onclick=()=>{zoom=clamp(zoom+.25,.5,3);updateZoom()};$('fullscreen-scene').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await $('scene').requestFullscreen()}catch{toast('全画面表示に対応していません')}};
+$('clear-image').onclick=()=>setScene({kind:'image',url:'',name:'',ts:sceneStamp()});function updateZoom(){$('zoom-value').textContent=Math.round(zoom*100)+'%';$('scene-image').style.transform=`scale(${zoom})`;const card=$('scene-document').firstElementChild;if(card?.classList.contains('image-grid')){card.style.width=card.style.height=(zoom*100)+'%'}else if(card?.classList.contains('book-reader'))card.style.setProperty('--book-zoom',zoom);else if(card)card.style.zoom=String(zoom)}$('zoom-out').onclick=()=>{zoom=clamp(zoom-.25,.5,3);updateZoom()};$('zoom-in').onclick=()=>{zoom=clamp(zoom+.25,.5,3);updateZoom()};$('fullscreen-scene').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await $('scene').requestFullscreen()}catch{toast('全画面表示に対応していません')}};
 const pendingEdits=new Map(),handledEdits=new Set();
 let keeperKeys=null,keeperPublic='',sheetSequence=0;
 function editPlayerStats(id){

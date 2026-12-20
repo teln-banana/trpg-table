@@ -1,7 +1,7 @@
 import {cleanDrawing} from './drawing.mjs?v=keeper1';
 import {cleanPublicNPC} from './npc.mjs?v=table2';
 // Shared scene and portrait payloads: only inert text and bounded raster data.
-export const HANDOUT_STYLES=Object.freeze({paper:'紙切れ',stone:'石碑',sign:'看板',letter:'古い手紙',led:'電光掲示板',station:'駅名表示板',monitor:'モニター'});
+export const HANDOUT_STYLES=Object.freeze({paper:'紙切れ',stone:'石碑',sign:'看板',letter:'古い手紙',book:'本',led:'電光掲示板',station:'駅名表示板',monitor:'モニター'});
 export const MAX_HANDOUT_BODY=2500;
 export const MAX_PORTRAIT=180000;
 const imagePattern=/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;

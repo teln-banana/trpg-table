@@ -1,4 +1,4 @@
-import {cleanScene,HANDOUT_STYLES} from './handouts.mjs?v=table2';
+import {cleanScene,HANDOUT_STYLES} from './handouts.mjs?v=book1';
 
 export const MAX_STORED=48, MAX_SHOWN=6;
 const validId=id=>typeof id==='string'&&/^[\w-]{1,70}$/.test(id);
