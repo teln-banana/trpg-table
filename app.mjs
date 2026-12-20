@@ -1,3 +1,4 @@
+import {icon,setupUI} from './ui.mjs?v=nocturne1';
 import {MAX_STORED,MAX_SHOWN,cleanLibrary,cleanBoard,cleanMaterial,withMaterial,materialLabel,materialType} from './materials.mjs?v=watch1';
 import {maySend,invitation,invitationURL,observerName} from './watch.mjs?v=watch1';
 import {cleanRules,validSeat,blockedBy} from './table-rules.mjs?v=table2';
@@ -15,6 +16,7 @@ import {NPC_VISIBILITY_KEYS,cleanVisibility,defaultVisibility,projectNPC,project
 import {MAX_VARIANTS,cleanPortraitSet,editPortraitSet,sheetForSharing} from './portraits.mjs?v=portraits1';
 import {vectorSVG,createDrawingEditor} from './drawing.mjs?v=keeper1';
 const $=id=>document.getElementById(id), el=(name,cls,text)=>{const x=document.createElement(name);if(cls)x.className=cls;if(text!==undefined)x.textContent=text;return x};const clamp=(v,min,max)=>Math.min(max,Math.max(min,Number(v)||0));const txt=(x,n=80)=>typeof x==='string'?x.slice(0,n):'';const button=(text,cls,fn)=>{const b=el('button',cls,text);b.type='button';b.addEventListener('click',fn);return b};const uid=()=>crypto.randomUUID();const load=(k,fallback)=>{try{return JSON.parse(localStorage.getItem(k))??fallback}catch{return fallback}};const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
+setupUI();
 const statNames={STR:'筋力',CON:'体力',POW:'精神力',DEX:'敏捷性',APP:'外見',SIZ:'体格',INT:'知性',EDU:'教育',LUCK:'幸運'};
 const defaults=()=>({name:'探索者',portrait:'',portraitRev:0,portraitVariants:[],portraitSelected:'',autoComplete:false,skillPointMode:false,occupationStat:'EDU',edition:'7',stats:{STR:50,CON:60,POW:65,DEX:70,APP:55,SIZ:65,INT:75,EDU:70,LUCK:60},hp:12,hpMax:12,san:65,sanStart:65,sanMax:99,mp:13,mpMax:13,skills:[{name:'目星',value:75},{name:'聞き耳',value:60},{name:'図書館',value:70},{name:'心理学',value:50},{name:'回避',value:35},{name:'近接戦闘',value:25},{name:'説得',value:45},{name:'鍵開け',value:30},{name:'応急手当',value:30},{name:'オカルト',value:55}],custom:[]});
 function cleanSheet(v,local=true){const base=defaults();if(!v||typeof v!=='object')return base;const o={...base,name:txt(v.name,40)||'探索者',edition:v.edition==='6'?'6':'7',autoComplete:local&&v.autoComplete===true,skillPointMode:local&&v.skillPointMode===true,occupationStat:cleanOccupationStat(v.occupationStat),portrait:cleanPortrait(v.portrait),portraitRev:Number.isSafeInteger(v.portraitRev)&&v.portraitRev>=0?v.portraitRev:0,stats:{},skills:[],custom:[]};for(const k of Object.keys(statNames))o.stats[k]=clamp(v.stats?.[k]??base.stats[k],0,999);for(const k of ['hp','hpMax','san','sanMax','mp','mpMax'])o[k]=clamp(v[k]??base[k],0,999);o.skills=(Array.isArray(v.skills)?v.skills:base.skills).slice(0,100).filter(x=>x&&typeof x.name==='string').map(x=>({name:txt(x.name,40),value:clamp(x.value,0,100),...(local?{...cleanSkillPoints(x),modifier:cleanSkillModifier(x.modifier)}:{})}));o.custom=(Array.isArray(v.custom)?v.custom:[]).slice(0,50).filter(x=>x&&x.name&&x.formula).map(x=>({id:txt(x.id,70)||uid(),name:txt(x.name,50),formula:txt(x.formula,180),success:txt(x.success,180),failure:txt(x.failure,180)}));if(local){Object.assign(o,cleanPortraitSet(v));recalcSkillPoints(o);if(o.autoComplete)applyDerived(o)}else{delete o.portraitVariants;delete o.portraitSelected}o.sanStart=Number.isInteger(v.sanStart)?clamp(v.sanStart,0,999):o.san;return o}
@@ -123,7 +125,7 @@ function renderPortraitEditor(){
  $('portrait-preview').hidden=!portrait;if(portrait)image.src=portrait;else image.removeAttribute('src');
  const select=$('portrait-select');$('portrait-switcher').hidden=!editable||!variants.length;select.replaceChildren(...variants.map(v=>new Option(v.name,v.id)));select.value=active?.id??'';
  $('portrait-count').textContent=variants.length+' / '+MAX_VARIANTS;
- $('add-portrait').hidden=!editable;$('add-portrait').textContent=portrait?'画像を変更':'＋ 立ち絵';
+ $('add-portrait').hidden=!editable;$('add-portrait').replaceChildren(icon(portrait?'picture':'plus'),portrait?'画像を変更':'立ち絵');
  $('add-portrait-variant').hidden=!editable||!variants.length;$('add-portrait-variant').disabled=variants.length>=MAX_VARIANTS;
  $('rename-portrait').hidden=!editable||!active;$('remove-portrait').hidden=!editable||!active;
 }
@@ -232,13 +234,18 @@ $('portrait-file').onchange=async e=>{
 };
 function toast(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>$('toast').hidden=true,3800)}
 function number(value,min,max,onChange,label){const x=el('input');x.type='number';x.min=min;x.max=max;x.value=value;x.setAttribute('aria-label',label);x.onchange=()=>{x.value=clamp(x.value,min,max);onChange(Number(x.value))};return x}
+function updateMeter(wrap,value,max){
+ const pct=max>0?clamp(value/max*100,0,100):0;
+ wrap.style.setProperty('--fill',pct+'%')
+}
 function renderSanity(a){
  const s=a.s,band=sanityBand(s);
  $('san-band').hidden=!band;if(!band)return;
  $('san-band').classList.toggle('reached',band.reached);
  $('san-threshold').textContent='不定領域 '+band.threshold+' 以下';
  $('san-distance').textContent=s.san===0?'SAN 0':band.reached?'不定領域に到達':'あと '+band.remaining+' 点';
- $('san-controls').hidden=!a.editable;
+ $('san-toggle').hidden=!a.editable;
+ $('san-controls').hidden=!a.editable||$('san-toggle').getAttribute('aria-expanded')!=='true';
  $('san-start').value=s.sanStart;
  $('san-start').title='基準SANの5分の1（端数切り上げ）を失うと到達。区切りは卓で決めてください';
 }
@@ -247,6 +254,12 @@ function setSanStart(current){
  a.s.sanStart=current?a.s.san:Math.round(clamp($('san-start').value,0,999));
  persistActor(a)
 }
+$('san-toggle').onclick=()=>{
+ const show=$('san-controls').hidden;
+ $('san-toggle').setAttribute('aria-expanded',String(show));
+ $('san-controls').hidden=!show;
+ if(show)$('san-start').focus()
+};
 $('san-reset').onclick=()=>setSanStart(true);
 $('san-start').onchange=()=>setSanStart(false);
 function renderSheet(){
@@ -259,9 +272,15 @@ function renderSheet(){
  $('character-name').value=s.name;$('character-name').disabled=!editable;$('edition').value=s.edition;$('edition').disabled=!editable;
  for(const id of ['add-skill','export-sheet','import-sheet'])$(id).disabled=!editable;
  $('vitals').replaceChildren();for(const [key,label] of [['hp','HP'],['san','SAN'],['mp','MP']]){
-  const wrap=el('div','vital'),group=el('div','vital-input');wrap.append(el('label','',label),group);
+  const wrap=el('div','vital '+key),group=el('div','vital-input'),caption=el('span','vital-caption',label);
+  caption.prepend(icon(key));wrap.append(caption,group);
   if(!Object.hasOwn(s,key))group.append(el('span','hidden-stat','非公開'));
-  else{const x=number(s[key],0,999,v=>{s[key]=s.autoComplete?Math.min(v,s[key+'Max']):v;persistActor(a);if(s.autoComplete)renderSheet()},label+' 現在値'),y=number(s[key+'Max'],0,999,v=>{s[key+'Max']=v;persistActor(a)},label+' 最大値');x.disabled=!editable;y.disabled=!editable||!!s.autoComplete;y.className='max';group.append(x,el('span','slash','/'),y)}$('vitals').append(wrap)
+  else{const x=number(s[key],0,999,v=>{s[key]=s.autoComplete?Math.min(v,s[key+'Max']):v;persistActor(a);if(s.autoComplete)renderSheet()},label+' 現在値'),y=number(s[key+'Max'],0,999,v=>{s[key+'Max']=v;persistActor(a)},label+' 最大値');x.disabled=!editable;y.disabled=!editable||!!s.autoComplete;y.className='max';group.append(x,el('span','slash','/'),y);
+   wrap.append(el('div','vital-track'));
+   const paint=()=>updateMeter(wrap,Number(x.value),Number(y.value));
+   group.addEventListener('input',paint);group.addEventListener('change',paint);paint()
+  }
+  $('vitals').append(wrap)
  }
  renderSanity(a);
  $('stats').replaceChildren();for(const [key,label] of Object.entries(statNames)){
@@ -276,7 +295,8 @@ function renderSheet(){
   const fields=publicCharacterFields(projectNPC(a.npc,false)),labels=[...fields.vitals.map(x=>x.label),...fields.stats.map(x=>x.key),...(fields.skills!==null?['技能']:[])];
   $('npc-private-hint').textContent=(labels.length?'公開ステータス：'+labels.join('・'):'公開ステータスなし。「公開項目」から表示する数値を選択できます。')+(a.npc.ally?'':'（判定はKPのみ）');
  }
- $('roll-actor').textContent=a.rollable?'ロール対象：'+s.name:'ロール対象：自分（他PLのシート閲覧中）';
+ $('roll-actor').textContent=a.rollable?s.name:'自分（他PLのシート閲覧中）';
+ $('roll-actor').title=$('roll-actor').textContent;
  $('secret-roll-label').hidden=role!=='keeper';
  refreshRollDB();
  renderPresets()
@@ -326,7 +346,8 @@ function renderSkills(a){
   const row=el('div',points?'skill-row point-row':'skill-row'),name=el('span','skill-name',sk.name);name.title=sk.name;
   const value=points?el('output','skill-value',String(sk.value)):number(sk.value,0,100,v=>{sk.value=v;delete sk.base;delete sk.occupation;delete sk.interest;delete sk.baseAuto;persistActor(a);if(s.autoComplete&&mythosSkill(sk.name))renderSheet();else showModifier()},sk.name+' 技能値');
   if(points)value.setAttribute('aria-label',sk.name+' 技能値');else value.disabled=!editable;
-  const actions=el('div','skill-actions'),roll=button('⬡ ロール','outline-gold',()=>{const preset=presetsFor(s).find(p=>p.formula==='1D100<='+sk.name&&(p.success||p.failure));perform(sk.name,'1D100<='+effectiveSkillValue(sk),preset??{}, {actorId:a.id,skill:true})}),edit=button('⋯','edit',()=>skillDialog(i));roll.disabled=!a.rollable||rollDisabled();edit.disabled=!editable;actions.append(roll,edit);
+  const actions=el('div','skill-actions'),roll=button('ロール','outline-gold',()=>{const preset=presetsFor(s).find(p=>p.formula==='1D100<='+sk.name&&(p.success||p.failure));perform(sk.name,'1D100<='+effectiveSkillValue(sk),preset??{}, {actorId:a.id,skill:true})}),edit=button('⋯','edit',()=>skillDialog(i));roll.disabled=!a.rollable||rollDisabled();edit.disabled=!editable;roll.prepend(icon('die'));
+  roll.title=sk.name+' をロール';edit.setAttribute('aria-label',sk.name+' を編集');actions.append(roll,edit);
   row.append(name,value);
   const preview=el('div','skill-modifier');
   preview.hidden=true;
@@ -453,6 +474,7 @@ $('roll-access').onclick=()=>{
 
 function renderPresets(){
  const a=rollActor(),list=$('presets'),canEdit=role==='keeper';
+ $('preset-source').classList.toggle('sr-only',!room);
  list.replaceChildren();if(watching()){renderControls();return}
  $('add-preset').hidden=!canEdit;
  $('preset-source').textContent=room?(canEdit?'KPの追加・編集は卓全員に共有されます。':'共有プリセットは自分の能力値・技能値で判定します。'):(canEdit?'追加したプリセットはルーム作成時に共有されます。':'プリセットの作成はKPが行えます。');
@@ -466,8 +488,9 @@ function renderPresets(){
    try{if(effect)rollFormula(effect,actorVars(a),()=>1)}catch{effect=''}
    try{if(failure)rollFormula(failure,actorVars(a),()=>1)}catch{failure=''}
   }
-  copy.append(el('b','',(p.shared?'卓 ・ ':'')+p.name),el('small','',p.formula+(effect?' → '+effect:'')+(failure?' / '+failure:'')));
-  row.append(copy,button('▷ 実行','outline-gold',()=>perform(p.name,p.formula,{...p,success:effect,failure},{actorId:a.id})));
+  copy.append(el('b','',(p.shared?'卓 ・ ':'')+p.name),el('small','',p.formula.replace('<=',' ≤ ')+(effect?' → '+effect:'')+(failure?' / '+failure:'')));
+  const execute=button('実行','outline-gold',()=>perform(p.name,p.formula,{...p,success:effect,failure},{actorId:a.id}));
+  execute.prepend(icon('play'));execute.title=p.name+' を実行';row.append(copy,execute);
   if(canEdit){const edit=button('⋯','edit',()=>presetDialog(p));edit.title=p.name+' の設定';row.append(edit)}list.append(row)
  }
  renderControls()
@@ -495,7 +518,7 @@ function changeEdition(edition){
  if(to6){ensure('キック',25);ensure('こぶし',50)}else ensure('近接戦闘',25);
  if(s.autoComplete)applyDerived(s,{previous});persistActor(a);renderSheet();toast('版を切り替えました。能力値・技能を確認してください。')
 }
-$('character-name').addEventListener('input',e=>{const a=actor();if(!a.editable)return;a.s.name=txt(e.target.value,40);chat.identity();persistActor(a);renderMembers();$('roll-actor').textContent='ロール対象：'+a.s.name});
+$('character-name').addEventListener('input',e=>{const a=actor();if(!a.editable)return;a.s.name=txt(e.target.value,40);chat.identity();persistActor(a);renderMembers();$('roll-actor').title=$('roll-actor').textContent=a.s.name});
 $('auto-complete').onchange=e=>{const a=actor();if(!a.editable)return;a.s.autoComplete=e.target.checked;persistActor(a);renderSheet()};
 $('init-vitals').onclick=()=>{const a=actor();if(!a.editable||!a.s.autoComplete)return;if(!confirm('HP・MPを最大値、SANを初期値に戻しますか？'))return;applyDerived(a.s,{initial:true});a.s.sanStart=a.s.san;persistActor(a);renderSheet()};
 $('edition').onchange=e=>changeEdition(e.target.value);$('sheet-select').onchange=e=>selectActor(e.target.value);
@@ -594,6 +617,7 @@ function attachDBButton(input,getActor){
  return refresh
 }
 const refreshRollDB=attachDBButton($('formula'),rollActor);
+$('roll-form').querySelector('.db-toggle').setAttribute('aria-describedby','db-hint');
 function presetDialog(p){
  if(role!=='keeper')return;
  const a=p?.npcOnly?rollActor():actorFor('self');if(!a.editable)return;
@@ -677,7 +701,13 @@ function perform(name,formula,preset={},opts={}){
    localLosses.set(event.id,{a,before:a.s.san});
    if(localLosses.size>200)localLosses.delete(localLosses.keys().next().value)
   }
-  $('formula-error').textContent=error;addRoll(event,true);if(!event.private)send('roll',{event:shareableLogs([event])[0]});return true
+  $('formula-error').textContent=error;addRoll(event,true);
+  if(!event.private)send('roll',{event:shareableLogs([event])[0]});
+  // On a phone the controls are below the mat. Follow only the local roll.
+  if(matchMedia('(max-width:760px)').matches&&$('dice-table').getBoundingClientRect().top<0){
+   document.querySelector('.table-section').scrollIntoView({block:'start'})
+  }
+  return true
  }catch(e){$('formula-error').textContent=e.message;toast(e.message);return false}
 }
 function validRoll(e){return e&&typeof e.id==='string'&&typeof e.who==='string'&&Number.isFinite(e.at)&&Number.isFinite(e.total)&&Array.isArray(e.rolls)&&e.rolls.length<=100&&e.rolls.every(x=>x&&Number.isInteger(x.sides)&&x.sides>0&&x.sides<=10000&&Number.isInteger(x.value)&&x.value>=1&&x.value<=x.sides)}
@@ -699,7 +729,9 @@ function addRoll(event,animate){
 function equation(e){return e.calculation&&e.calculation!==String(e.total)?e.calculation+' = '+e.total:''}
 function startStage(e,prefix,r,skip){
  $(prefix+'-overlay').hidden=false;$(prefix+'-player').textContent=e.player+(e.private?' ｜ KPのみ':'');
- $(prefix+'-caption').textContent=e.name+'　'+e.formula+(e.target!==null&&e.target!==undefined?'　目標 '+e.target:'');
+ const caption=$(prefix+'-caption');
+ caption.replaceChildren(el('span','',e.name),el('span','',e.formula.replace('<=',' ≤ ')));
+ if(e.target!==null&&e.target!==undefined)caption.append(el('span','roll-target','目標 '+e.target));
  $(prefix+'-result').textContent='…';$(prefix+'-detail').textContent='';r.play(e.rolls,{skip})
 }
 function finishStage(e,prefix){
@@ -728,7 +760,7 @@ function nextRoll(){
 }
 function clearTable(){clearTimeout(rollTimer);pendingReveal.clear();renderLog();queue=[];animating=false;latest=null;renderer.clear();effectRenderer.clear();$('dice-empty').hidden=false;$('roll-overlay').hidden=true;$('effect-overlay').hidden=true;$('secondary-roll').hidden=true;$('dice-table').classList.remove('chained')}
 function renderLog(){
- const root=$('logs'),visible=visibleLogs();root.replaceChildren();if(!visible.length){root.append(el('p','hint','まだロールされていません。'));return}
+ const root=$('logs'),visible=visibleLogs();root.replaceChildren();if(!visible.length){const empty=el('p','hint empty-log','まだロールされていません。');empty.prepend(icon('die'));root.append(empty);return}
  for(const e of visible){
   const box=el('div','log-entry'),left=el('div'),right=el('div'),line=el('div','log-person');
   line.append(el('span','time',new Date(e.at).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})),document.createTextNode(e.player+(e.private?' 🔒 KPのみ':'')));
@@ -891,7 +923,7 @@ function renderScene(){
  if(!selected)focusedCard='';
  const single=selected??(!many?items[0]:null),image=single?.kind==='image';
  $('materials').hidden=!allowed;
- $('materials').textContent='資料管理'+(board.items.length?' ('+board.items.length+')':'');
+ $('materials').replaceChildren(icon('folder'),'資料管理'+(board.items.length?' ('+board.items.length+')':''));
  $('board-back').hidden=!selected;
  $('scene-image').hidden=!image;$('scene-document').hidden=!has||image;$('scene-empty').hidden=has;
  $('scene-overlay').hidden=!has||!allowed;$('scene-create-actions').hidden=!allowed;
@@ -1179,6 +1211,7 @@ function roomURL(watch=watching()){return invitationURL(location.href,room,keepe
 function uiRoom(){
  const active=!!room;
  document.body.classList.toggle('watching',watching());
+ document.body.classList.toggle('in-room',active);
  $('watch-panel').hidden=!watching();
  $('copy-watch').hidden=!active||role==='player';
  $('dice-empty').querySelector('h3').textContent=watching()?'ロール待ち':'ダイスを振る';
